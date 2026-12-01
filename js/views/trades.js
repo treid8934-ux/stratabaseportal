@@ -1,4 +1,5 @@
-import { sb, q, sendLoginEmail } from '../supabase.js';
+import { sb, q } from '../supabase.js';
+import { loginStatusMap, loginBadge, showInviteLink } from '../invites.js';
 import {
   esc, multiline, field, formValues, toast, showError, busy, confirmBox, modal, insuranceBadge,
   fmtDate, fmtDur, money, jobFigures, timeAgo, daysUntil,
@@ -40,12 +41,13 @@ export async function renderTradeList(el, ctx) {
 
 // ---------- profile ----------
 export async function renderTradeProfile(el, ctx, { id }) {
-  const [t, logins, access, jobs, notes] = await Promise.all([
+  const [t, logins, access, jobs, notes, status] = await Promise.all([
     q(sb.from('trades').select('*').eq('id', id).single()),
     q(sb.from('members').select('*').eq('trade_id', id).order('created_at')),
     q(sb.from('access').select('*, properties(id,name,address,suburb)').eq('trade_id', id)),
     q(sb.from('jobs').select('*, properties(name)').eq('trade_id', id).order('created_at', { ascending: false }).limit(15)),
     q(sb.from('job_notes').select('id,body,created_at,property_id,properties(name)').eq('trade_id', id).order('created_at', { ascending: false }).limit(10)),
+    loginStatusMap(),
   ]);
   const now = new Date();
   const liveAccess = access.filter((a) => a.properties).sort((a, b) => a.properties.name.localeCompare(b.properties.name));
@@ -70,11 +72,12 @@ export async function renderTradeProfile(el, ctx, { id }) {
           </dl>
         </section>
         <section class="card"><div class="card-head"><h2>Logins</h2><button class="btn small" id="addLogin">+ Add login</button></div>
-          <p class="hint">People at this business who can log in. They only see properties ticked below.</p>
+          <p class="hint">People at this business who can log in. Send each one their personal link; they choose a PIN and log in with email + PIN. They only see properties ticked below.</p>
           ${logins.length ? logins.map((m) => `<div class="login-row">
-            <div><b>${esc(m.full_name || m.email)}</b><div class="muted">${esc(m.email)}</div></div>
-            <div class="login-acts">${m.active ? '' : '<span class="badge muted">Off</span>'}
-              <button class="btn small" data-send="${esc(m.email)}" ${m.active ? '' : 'disabled'}>Send login email</button>
+            <div><b>${esc(m.full_name || m.email)}</b><div class="muted">${esc(m.email)}</div>${loginBadge(m, status[m.id])}</div>
+            <div class="login-acts">
+              <button class="btn small" data-link="${m.id}" ${m.active ? '' : 'disabled'}>${status[m.id]?.pin_set ? 'New link' : 'Personal link'}</button>
+              ${status[m.id]?.pin_set ? `<button class="btn small ghost" data-reset="${m.id}" ${m.active ? '' : 'disabled'}>Reset PIN</button>` : ''}
               <button class="btn small ghost" data-toggle="${m.id}" data-on="${m.active}">${m.active ? 'Switch off' : 'Switch on'}</button>
               <button class="icon-btn" data-remove="${m.id}" aria-label="Remove login">🗑</button></div></div>`).join('')
             : '<p class="muted">No logins yet — add one so they can see their properties.</p>'}
@@ -104,11 +107,11 @@ export async function renderTradeProfile(el, ctx, { id }) {
     </div>`;
 
   el.querySelector('#addLogin').onclick = () => addLogin(ctx, t);
-  el.querySelectorAll('[data-send]').forEach((b) => b.onclick = async () => {
-    busy(b, true, 'Sending…');
-    try { await sendLoginEmail(b.dataset.send); toast(`Login email sent to ${b.dataset.send}`); }
-    catch (err) { showError(err); }
-    busy(b, false);
+  const byId = Object.fromEntries(logins.map((m) => [m.id, m]));
+  el.querySelectorAll('[data-link]').forEach((b) => b.onclick = async () => { await showInviteLink(byId[b.dataset.link]); ctx.refresh(); });
+  el.querySelectorAll('[data-reset]').forEach((b) => b.onclick = async () => {
+    if (!(await confirmBox('Reset this PIN? Their current PIN stops working straight away and you get a new link to send them.', { yes: 'Reset PIN', danger: true }))) return;
+    await showInviteLink(byId[b.dataset.reset], { reset: true }); ctx.refresh();
   });
   el.querySelectorAll('[data-toggle]').forEach((b) => b.onclick = async () => {
     const on = b.dataset.on !== 'true';
@@ -127,7 +130,7 @@ function addLogin(ctx, trade) {
     <form id="lf">
       ${field('Email', 'email', '', { type: 'email', required: true })}
       ${field('Name', 'full_name', '', { placeholder: 'e.g. Pete' })}
-      <label class="check"><input type="checkbox" name="send" checked> Email them a login now</label>
+      <p class="hint">Next you'll get their personal link to send them.</p>
       <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Add login</button></div>
     </form>` });
   m.el.querySelector('#lf').onsubmit = async (e) => {
@@ -135,9 +138,9 @@ function addLogin(ctx, trade) {
     const f = e.target; const btn = f.querySelector('.primary'); busy(btn, true);
     const email = f.email.value.trim().toLowerCase();
     try {
-      await q(sb.from('members').insert({ email, full_name: f.full_name.value.trim() || null, role: 'trade', trade_id: trade.id }));
-      if (f.send.checked) await sendLoginEmail(email);
-      m.close(); toast(f.send.checked ? `Added and emailed ${email}` : `Added ${email}`); ctx.refresh();
+      const member = await q(sb.from('members').insert({ email, full_name: f.full_name.value.trim() || null, role: 'trade', trade_id: trade.id }).select('*').single());
+      m.close(); toast(`Added ${email}`);
+      await showInviteLink(member); ctx.refresh();
     } catch (err) {
       busy(btn, false);
       if (/duplicate key/i.test(err.message)) toast('That email already has a login.', 'error'); else showError(err);
@@ -163,8 +166,7 @@ export async function renderTradeEdit(el, ctx, id) {
         ${field('Hourly rate (AUD, ex GST)', 'hourly_rate', t.hourly_rate, { type: 'number', hint: 'Used to estimate job costs.' })}
       </div>
       ${field('Private admin notes', 'admin_notes', t.admin_notes, { textarea: true, rows: 4, hint: 'Never shown to trades.' })}
-      ${id ? '' : `<h3>First login</h3>${field('Login email', 'login_email', '', { type: 'email', hint: 'The person who will use the app. You can add more later.' })}
-        <label class="check"><input type="checkbox" name="send" checked> Email them a login now</label>`}
+      ${id ? '' : `<h3>First login</h3>${field('Login email', 'login_email', '', { type: 'email', hint: "The person who will use the app. After saving you'll get their personal link to send. You can add more logins later." })}`}
       <label class="check"><input type="checkbox" name="active" ${t.active ? 'checked' : ''}> Active (untick to block all their access)</label>
       <div class="actions">
         ${id ? '<button type="button" class="btn danger ghost" id="del">Delete trade</button>' : ''}
@@ -177,8 +179,8 @@ export async function renderTradeEdit(el, ctx, id) {
     e.preventDefault();
     const btn = form.querySelector('[type=submit]'); busy(btn, true);
     const v = formValues(form);
-    const loginEmail = v.login_email?.toLowerCase(); const send = !!form.querySelector('[name=send]')?.checked;
-    delete v.login_email; delete v.send;
+    const loginEmail = v.login_email?.toLowerCase();
+    delete v.login_email;
     v.active = form.querySelector('[name=active]').checked;
     if (v.hourly_rate != null) v.hourly_rate = Number(v.hourly_rate);
     try {
@@ -186,8 +188,11 @@ export async function renderTradeEdit(el, ctx, id) {
       if (id) await q(sb.from('trades').update(v).eq('id', id));
       else tid = (await q(sb.from('trades').insert(v).select('id').single())).id;
       if (loginEmail) {
-        await q(sb.from('members').insert({ email: loginEmail, full_name: v.contact_name, role: 'trade', trade_id: tid }));
-        if (send) await sendLoginEmail(loginEmail);
+        const member = await q(sb.from('members').insert({ email: loginEmail, full_name: v.contact_name, role: 'trade', trade_id: tid }).select('*').single());
+        toast('Saved');
+        ctx.go(`t/${tid}`);
+        await showInviteLink(member);
+        return;
       }
       toast('Saved');
       ctx.go(`t/${tid}`);

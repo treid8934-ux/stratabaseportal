@@ -1,4 +1,5 @@
-import { sb, q, sendLoginEmail } from '../supabase.js';
+import { sb, q } from '../supabase.js';
+import { loginStatusMap, loginBadge, showInviteLink } from '../invites.js';
 import {
   esc, field, toast, showError, busy, confirmBox, modal, fmtDate, fmtDateTime, fmtTime, fmtDur, money,
   jobFigures, insuranceBadge, codeDue, daysUntil, timeAgo, multiline,
@@ -162,17 +163,21 @@ export async function renderAudit(el) {
 
 // ---------- team (staff list; owner adds/removes staff) + settings ----------
 export async function renderTeam(el, ctx) {
-  const staff = await q(sb.from('members').select('*').in('role', ['owner', 'staff']).order('role').order('created_at'));
+  const [staff, status] = await Promise.all([
+    q(sb.from('members').select('*').in('role', ['owner', 'staff']).order('role').order('created_at')),
+    loginStatusMap(),
+  ]);
   const label = { owner: 'Main admin', staff: 'Staff' };
   el.innerHTML = `
     <div class="page-head"><h1>Team</h1>${ctx.isOwner ? '<button class="btn primary" id="add">+ Add staff</button>' : ''}</div>
     <section class="card">
       <p class="hint">${ctx.isOwner ? 'Staff can manage properties, trades and access. Only a main admin can add or remove staff.' : 'Only the main admin can add or remove staff.'}</p>
       ${staff.map((m) => `<div class="login-row">
-        <div><b>${esc(m.full_name || m.email)}</b> <span class="badge ${m.role === 'owner' ? 'ok' : 'muted'}">${label[m.role]}</span> ${m.active ? '' : '<span class="badge muted">Off</span>'}
-          <div class="muted">${esc(m.email)}</div></div>
+        <div><b>${esc(m.full_name || m.email)}</b> <span class="badge ${m.role === 'owner' ? 'ok' : 'muted'}">${label[m.role]}</span>
+          <div class="muted">${esc(m.email)}</div>${loginBadge(m, status[m.id])}</div>
         ${ctx.isOwner && m.email !== ctx.me.email ? `<div class="login-acts">
-          <button class="btn small" data-send="${esc(m.email)}">Send login email</button>
+          <button class="btn small" data-link="${m.id}" ${m.active ? '' : 'disabled'}>${status[m.id]?.pin_set ? 'New link' : 'Personal link'}</button>
+          ${status[m.id]?.pin_set ? `<button class="btn small ghost" data-reset="${m.id}">Reset PIN</button>` : ''}
           <button class="btn small ghost" data-role="${m.id}" data-to="${m.role === 'owner' ? 'staff' : 'owner'}">${m.role === 'owner' ? 'Make staff' : 'Make main admin'}</button>
           <button class="btn small ghost" data-toggle="${m.id}" data-on="${m.active}">${m.active ? 'Switch off' : 'Switch on'}</button>
           <button class="icon-btn" data-remove="${m.id}" aria-label="Remove">🗑</button></div>` : ''}
@@ -190,22 +195,23 @@ export async function renderTeam(el, ctx) {
       ${field('Email', 'email', '', { type: 'email', required: true })}
       ${field('Name', 'full_name', '')}
       ${field('Role', 'role', 'staff', { options: [['staff', 'Staff'], ['owner', 'Main admin']] })}
-      <label class="check"><input type="checkbox" name="send" checked> Email them a login now</label>
+      <p class="hint">Next you'll get their personal link to send them.</p>
       <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Add</button></div></form>` });
     m.el.querySelector('#sf').onsubmit = async (e) => {
       e.preventDefault(); const f = e.target; const btn = f.querySelector('.primary'); busy(btn, true);
       const email = f.email.value.trim().toLowerCase();
       try {
-        await q(sb.from('members').insert({ email, full_name: f.full_name.value.trim() || null, role: f.role.value }));
-        if (f.send.checked) await sendLoginEmail(email);
-        m.close(); toast('Staff member added'); ctx.refresh();
+        const member = await q(sb.from('members').insert({ email, full_name: f.full_name.value.trim() || null, role: f.role.value }).select('*').single());
+        m.close(); toast('Added');
+        await showInviteLink(member); ctx.refresh();
       } catch (err) { busy(btn, false); if (/duplicate key/i.test(err.message)) toast('That email already has a login.', 'error'); else showError(err); }
     };
   });
-  el.querySelectorAll('[data-send]').forEach((b) => b.onclick = async () => {
-    busy(b, true, 'Sending…');
-    try { await sendLoginEmail(b.dataset.send); toast('Login email sent'); } catch (err) { showError(err); }
-    busy(b, false);
+  const byId = Object.fromEntries(staff.map((m) => [m.id, m]));
+  el.querySelectorAll('[data-link]').forEach((b) => b.onclick = async () => { await showInviteLink(byId[b.dataset.link]); ctx.refresh(); });
+  el.querySelectorAll('[data-reset]').forEach((b) => b.onclick = async () => {
+    if (!(await confirmBox('Reset this PIN? Their current PIN stops working straight away and you get a new link to send them.', { yes: 'Reset PIN', danger: true }))) return;
+    await showInviteLink(byId[b.dataset.reset], { reset: true }); ctx.refresh();
   });
   el.querySelectorAll('[data-role]').forEach((b) => b.onclick = async () => {
     try { await q(sb.from('members').update({ role: b.dataset.to }).eq('id', b.dataset.role)); toast('Role updated'); ctx.refresh(); } catch (err) { showError(err); }

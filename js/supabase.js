@@ -7,8 +7,6 @@ export const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     persistSession: true,
     autoRefreshToken: true,
     detectSessionInUrl: true,
-    // "implicit" lets a login link sent by an admin open on any phone.
-    flowType: 'implicit',
   },
 });
 
@@ -17,14 +15,6 @@ export async function q(promise) {
   const { data, error } = await promise;
   if (error) throw error;
   return data;
-}
-
-/** Send someone a login email (a link plus a 6-digit code). */
-export function sendLoginEmail(email) {
-  return q(sb.auth.signInWithOtp({
-    email: email.trim().toLowerCase(),
-    options: { shouldCreateUser: true, emailRedirectTo: location.origin + '/' },
-  }));
 }
 
 /** Short-lived viewing links for private photos: { path: url }. */

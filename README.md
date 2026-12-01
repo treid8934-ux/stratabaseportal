@@ -1,6 +1,6 @@
 # Strata Base Trades Hub
 
-Trades log in with their email and see only the properties they've been given. On each property they get the key safe code (every reveal is logged), photos, a map, the emergency info and job notes. Staff manage properties, trades and access from a desktop layout. Changes to access apply straight away.
+Everyone logs in with their email and a PIN they choose from a personal link. Trades see only the properties they've been given. On each property they get the key safe code (every reveal is logged), photos, a map, the emergency info and job notes. Staff manage properties, trades and access from a desktop layout. Changes to access apply straight away.
 
 **How it's built:** plain HTML, CSS and JavaScript, so there's no build step and nothing to install. It uses three services:
 - **GitHub** holds the code.
@@ -48,21 +48,20 @@ supabase/setup.sql    the database setup script, which you run once
 2. Copy the **Project URL** and the **anon / public** key.
 3. Paste them into `js/config.js`. These two values are meant to be public: the database rules protect the data, not the key. **Never** put the `service_role` key in the site.
 
-### 4. Set up the login emails
-Supabase's built-in email only delivers to your own Supabase team and only a few per hour, so trades won't get their emails until you do this step.
+### 4. Set up PIN login (no emails needed)
+Supabase never sends emails. Each person gets a **personal link** that you send yourself, from any email or text app:
 
-1. **Send from your own email account.** Go to **Authentication → Emails → SMTP Settings** and turn on custom SMTP.
-   - **Gmail / Google Workspace:** host `smtp.gmail.com`, port `465`. The username is the full email address. The password must be a Google **App Password** (Google Account → Security → 2-Step Verification → App passwords).
-   - **Outlook / Microsoft 365:** host `smtp.office365.com`, port `587`, with the email address and its password. Your IT admin may need to allow "SMTP AUTH" for that mailbox.
-   - Set the sender name to `Strata Base`.
-2. **Add the 6-digit code to the emails.** Go to **Authentication → Emails → Templates**. Edit both **Magic Link** and **Confirm signup** so they contain:
-   ```html
-   <h2>Your Strata Base login</h2>
-   <p>Your code is: <strong>{{ .Token }}</strong></p>
-   <p>Or tap here to log in: <a href="{{ .ConfirmationURL }}">Log in to Strata Base</a></p>
-   ```
-   The code matters for phones: if a trade saved the hub to their home screen, typing the code logs them in there, whereas the link opens Safari.
-3. **Rate limit:** under **Authentication → Rate Limits**, raise "emails per hour" to around 30.
+1. Run `supabase/002_pin_login.sql` in the SQL Editor (after `setup.sql`).
+2. Deploy the server function in `supabase/functions/pin-login` (Edge Functions → Deploy new function, name `pin-login`, **turn off "Verify JWT"**, paste in `index.ts`).
+3. In **Authentication → Sign In / Providers**, turn **off** "Allow new users to sign up", so the only way in is a personal link.
+
+How it works:
+- An admin adds a person, then clicks **Personal link** and copies the ready-made message.
+- The person opens the link and chooses a 4 or 6 digit PIN. The link works once and expires after 14 days.
+- After that they log in with **email + PIN** and stay logged in on that device.
+- Every 5 wrong PINs locks the login: 15 minutes at first, then longer each time, up to 24 hours. A new link unlocks it.
+- **Reset PIN** wipes a forgotten or leaked PIN and gives you a new link to send.
+- PINs are stored scrambled (bcrypt), so nobody, including admins, can see them.
 
 ### 5. Put the code on GitHub
 1. On **github.com**, click **New repository**. Name it `strata-base-hub` and set it to **Private**.
@@ -76,16 +75,14 @@ Supabase's built-in email only delivers to your own Supabase team and only a few
 No environment variables are needed. The two public values live in `js/config.js`, which keeps this a plain site with no build step.
 
 ### 7. Tell Supabase the site's address
-In Supabase, go to **Authentication → URL Configuration**:
-- **Site URL:** your Vercel address, e.g. `https://strata-base-hub.vercel.app`
-- **Redirect URLs:** add `https://strata-base-hub.vercel.app/**` (plus your custom domain if you add one)
+In Supabase, go to **Authentication → URL Configuration** and set **Site URL** to your Vercel address (e.g. `https://stratabaseportal.vercel.app`).
 
 ### 8. First login
-Dad opens the site, enters his email and uses the code or the link. From there:
-1. **Trades → + Add trade.** Fill in the details and their login email, and tick "Email them a login now".
+Open your personal link, choose a PIN, and you're in. From there:
+1. **Trades → + Add trade.** Fill in the details and their login email, then copy their personal link and send it to them.
 2. **Properties → Import CSV** to load the property list. There's a sample row on that page.
 3. Open a property and tick the trades who should have access under **Trade access**.
-4. **Team → + Add staff** to add more staff (only the main admin can do this).
+4. **Team → + Add staff** to add staff or other main admins (only a main admin can do this), then send each person their link.
 
 **On the phone:** open the site in Safari, tap Share → **Add to Home Screen**. In Chrome on Android, use the menu → **Install app**.
 
@@ -99,7 +96,7 @@ Replace these files, keeping the same names:
 
 ## Test checklist (do this before giving trades access)
 
-Use two browsers, or one normal and one private window. Log in as dad in one and as a test trade in the other (use a second email of your own as the trade).
+Use two browsers, or one normal and one private window. Log in as an admin in one and as a test trade in the other. Use a second email of your own as the trade, and open its personal link in the other window.
 
 - [ ] The trade sees **only** the properties ticked for them, and the search works.
 - [ ] Untick a property for the trade: it disappears from their list within a few seconds, without refreshing.
@@ -111,7 +108,8 @@ Use two browsers, or one normal and one private window. Log in as dad in one and
 - [ ] The trade adds a note with before and after photos. Dad can see it and delete it; the trade can't delete it.
 - [ ] Switch off the trade's login (Trades → their profile → Switch off): they lose access immediately.
 - [ ] Log in as Charlie (staff): Charlie can manage properties, trades and access, but has no "+ Add staff" button and can't remove dad.
-- [ ] Try logging in with an email that isn't set up: it says "That email isn't set up yet".
+- [ ] Type a wrong PIN 5 times: the login locks, and the profile shows "Locked".
+- [ ] Open a personal link a second time: it says the link has been used.
 
 ---
 
@@ -119,4 +117,3 @@ Use two browsers, or one normal and one private window. Log in as dad in one and
 
 - Each screen lives in its own file in `js/views/`. To add a page, write a function there and add a line to the route list at the top of `js/app.js`.
 - Database changes: add new tables in a new SQL file and always turn on Row Level Security with policies, copying the patterns in `setup.sql`.
-- **Know this:** the login screen checks whether an email is set up before sending a login, so someone could use it to test whether a given email is on the list. It can't reveal anything else. If that matters, remove the `is_invited` check in `js/views/login.js`.

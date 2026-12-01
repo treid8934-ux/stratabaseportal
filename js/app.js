@@ -1,7 +1,7 @@
 import { sb, q } from './supabase.js';
 import { esc, showError } from './ui.js';
 import { BUSINESS_NAME, APP_NAME, SUPABASE_URL } from './config.js';
-import { renderLogin } from './views/login.js';
+import { renderLogin, renderSetup } from './views/login.js';
 import { renderPropertyList, renderPropertyEdit } from './views/properties.js';
 import { renderProperty } from './views/property.js';
 import { renderImport } from './views/import.js';
@@ -105,8 +105,8 @@ function notMember(email) {
   app.innerHTML = `<div class="login-wrap"><div class="card login-card">
     <h1>Not set up yet</h1>
     <p><b>${esc(email)}</b> isn't on the ${esc(BUSINESS_NAME)} list, or has been switched off.</p>
-    <p>Ask the ${esc(BUSINESS_NAME)} office to add you, then try again.</p>
-    <button class="btn" id="out">Use a different email</button></div></div>`;
+    <p>Ask the ${esc(BUSINESS_NAME)} office if you think this is a mistake.</p>
+    <button class="btn" id="out">Log out</button></div></div>`;
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); location.reload(); };
 }
 
@@ -164,13 +164,17 @@ async function boot() {
     app.innerHTML = `<div class="login-wrap"><div class="card login-card"><h1>Almost there</h1><p>Add your Supabase URL and key to <code>js/config.js</code> (see README step 3).</p></div></div>`;
     return;
   }
+  // Personal link: "#/setup?t=..." → choose a PIN (works even if someone is logged in on this device).
+  const setup = location.hash.match(/^#\/setup\?t=([a-f0-9]+)/i);
+  if (setup) { renderSetup(app, setup[1]); return; }
+
   sb.auth.onAuthStateChange((event, session) => {
     if (session && !ctx && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION')) start(session);
     if (event === 'SIGNED_OUT') { ctx = null; renderLogin(app); }
   });
   const { data: { session } } = await sb.auth.getSession();
   if (session) start(session);
-  else if (!/access_token/.test(location.hash)) renderLogin(app);
+  else renderLogin(app);
 }
 
 boot();
