@@ -79,11 +79,11 @@ How it works:
 - Setup: run `supabase/004_job_requests.sql`.
 
 ### Time on jobs (trades)
-Each open job has its own **Heading there → I'm on site → Finished** buttons, so travel and on-site time are logged against that job. After **Finished** the trade picks **Job complete** or **Coming back later**. A job with several visits adds them all up under **Time on this job**. Property pages still have the buttons for visits that aren't linked to a job. Admins see everything under **Trade time** (each visit shows its job).
+Each open job has its own **Heading there → I'm on site → Finished** buttons, so travel and on-site time are logged against that job. After **Finished** the trade picks **Job complete** or **Coming back later**. A job with several visits adds them all up under **Time on this job**. Property pages still have the buttons for visits that aren't linked to a job. Admins see every visit under **Jobs → Time log**, where each visit shows its job and has an **Edit** button to fix or delete its times. On a job, admins can also run the timer for the trade if the trade forgets; those visits are marked "by [admin]". The **Status ▾** menu on a job sets it to New, Accepted, Completed or Cancelled.
 
 ### My timesheet (staff and admins)
-Search a property, or type another task such as "Admin", and tap **Start**. If the property has open jobs, it asks which one the time is for. You can **Pause** or **Resume**, then **Stop** and write what you did. The timer survives closing the app or switching devices. Each day shows total hours, time per property or task, and every entry, which you can tap to edit. You can also add time by hand, **Copy day summary**, or **Download week (CSV)**. Main admins can switch **Viewing** to see anyone's timesheet.
-- Setup: run `supabase/005_job_time_and_timesheets.sql`.
+Search a property, or type another task such as "Admin", and tap **Start**. If the property has open jobs, it asks which one the time is for. You can **Pause** or **Resume**, then **Stop** and write what you did. The timer survives closing the app or switching devices. Each day shows total hours, time per property or task, and every entry, each with **Edit** and **Delete** buttons. You can also add time by hand, **Copy day summary**, or **Download week (CSV)**. Main admins can switch **Viewing** to see anyone's timesheet.
+- Setup: run `supabase/005_job_time_and_timesheets.sql`, then `supabase/006_admin_job_timer.sql`.
 
 ### 5. Put the code on GitHub
 1. On **github.com**, click **New repository**. Name it `stratabaseportal` and set it to **Private**.

@@ -260,7 +260,6 @@ ul.plain li:first-child { border-top: 0; }
 .menu-pop button:hover, .menu-pop a:hover { background: var(--bg); }
 details.cols { margin-top: 10px; }
 details.cols summary { cursor: pointer; color: var(--muted); font-size: 14px; }
-@media (min-width: 700px) { .menu-pop { left: auto; right: 0; } }
 /* ---------- job requests ---------- */
 .wo-list { display: grid; }
 .wo-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 4px; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; }
@@ -305,3 +304,10 @@ details.cols summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 .actions.left { justify-content: flex-start; }
 tfoot th { text-align: left; padding: 8px 10px; border-top: 2px solid var(--line); }
 tfoot th.num { text-align: right; }
+.entry { cursor: default; }
+.entry:hover { background: none; }
+.entry-acts { display: flex; gap: 6px; margin-top: 6px; }
+.danger-text { color: var(--danger); }
+.menu-pop button:disabled { color: var(--muted); cursor: default; background: none; }
+.toolbar-inline { display: contents; }
+.toolbar-inline[hidden] { display: none; }

@@ -7,6 +7,8 @@ import {
 } from '../ui.js';
 import { BUSINESS_NAME, APP_NAME } from '../config.js';
 import { visitCard } from './property.js';
+import { openVisitEdit } from '../visits.js';
+import { renderJobs } from './admin.js';
 
 const STATUS = { open: ['New', 'warn'], accepted: ['Accepted', 'ok'], completed: ['Completed', 'muted'], cancelled: ['Cancelled', 'muted'] };
 const isOpen = (w) => w.status === 'open' || w.status === 'accepted';
@@ -61,24 +63,31 @@ export async function jobsPanel(card, ctx, { propertyId = null, tradeId = null, 
 }
 
 // ---------- Jobs page ----------
-export async function renderWorkOrders(el, ctx) {
-  const state = { status: 'open', trade: '', search: '' };
+export async function renderWorkOrders(el, ctx, { tab = 'open' } = {}) {
+  const state = { status: tab, trade: '', search: '' };
   const trades = ctx.isAdmin ? await q(sb.from('trades').select('id,business_name').order('business_name')) : [];
   el.innerHTML = `
     <div class="page-head"><div><h1>Jobs</h1><p class="sub">${ctx.isAdmin ? 'Jobs sent to trades. They stay open until the trade marks them complete.' : 'Jobs the office has sent you. Tap one for details, then mark it complete when done.'}</p></div>
       ${ctx.isAdmin ? '<button class="btn primary" id="newJob">+ New job</button>' : ''}</div>
     <div class="toolbar wrap">
       <div class="seg" id="seg">
-        <button data-s="open" class="on">Open</button><button data-s="completed">Completed</button><button data-s="all">All</button>
+        ${[['open', 'Open'], ['completed', 'Completed'], ['all', 'All'], ['time', 'Time log']].map(([k, l]) => `<button data-s="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}
       </div>
-      ${ctx.isAdmin ? `<select id="trade"><option value="">All trades</option>${trades.map((t) => `<option value="${t.id}">${esc(t.business_name)}</option>`).join('')}</select>` : ''}
-      <input type="search" id="search" placeholder="Search job or property…">
+      <span id="woFilters" class="toolbar-inline">${ctx.isAdmin ? `<select id="trade"><option value="">All trades</option>${trades.map((t) => `<option value="${t.id}">${esc(t.business_name)}</option>`).join('')}</select>` : ''}
+      <input type="search" id="search" placeholder="Search job or property…"></span>
     </div>
     <div id="out"><div class="loading">Loading…</div></div>`;
   const out = el.querySelector('#out');
   let all = [];
-  const load = async () => { all = sortJobs(await q(sb.from('work_orders').select(SELECT).order('created_at', { ascending: false }).limit(1000))); draw(); };
+  const load = async () => { all = sortJobs(await q(sb.from('work_orders').select(SELECT).order('created_at', { ascending: false }).limit(1000))); if (state.status !== 'time') draw(); };
   const draw = () => {
+    el.querySelector('#woFilters').hidden = state.status === 'time';
+    if (state.status === 'time') {
+      // Time log lives here too: every visit (travel + on site), on a job or a property.
+      if (!out.dataset.time) { out.dataset.time = '1'; renderJobs(out, ctx, { embedded: true }).catch(showError); }
+      return;
+    }
+    delete out.dataset.time;
     const w = state.search.toLowerCase();
     const rows = all.filter((j) => (state.status === 'all' || (state.status === 'open' ? isOpen(j) : j.status === state.status))
       && (!state.trade || j.trade_id === state.trade)
@@ -97,6 +106,7 @@ export async function renderWorkOrders(el, ctx) {
   el.querySelector('#trade')?.addEventListener('change', (e) => { state.trade = e.target.value; draw(); });
   el.querySelector('#search').addEventListener('input', (e) => { state.search = e.target.value; draw(); });
   el.querySelector('#newJob')?.addEventListener('click', () => openNewJob(ctx, {}));
+  if (state.status === 'time') draw();
   await load();
   const onLive = (e) => { if (e.detail === 'workorders') load().catch(() => {}); };
   window.addEventListener('hub:live', onLive);
@@ -118,17 +128,18 @@ export async function renderWorkOrder(el, ctx, { id }) {
   }
   // Time logged against this job (each visit: travel + on site).
   let timeHtml = '<p class="muted">No time logged against this job yet.</p>';
+  let visits = [];
   try {
-    const visits = await q(sb.from('jobs').select('*').eq('work_order_id', w.id).order('created_at'));
+    visits = await q(sb.from('jobs').select('*, properties(name), trades(business_name), work_orders(title)').eq('work_order_id', w.id).order('created_at'));
     if (visits.length) {
       let t = 0, st = 0, c = 0;
       const rows = visits.map((v) => {
         const f = jobFigures(v); t += f.travel || 0; st += f.site || 0; c += f.cost || 0;
-        return `<tr><td>${esc(fmtDate(v.en_route_at || v.on_site_at))}</td><td class="num">${fmtDur(f.travel)}</td><td class="num">${f.status === 'Done' ? fmtDur(f.site) : `<span class="badge ok">${f.status}</span>`}</td>${ctx.isAdmin ? `<td class="num">${aud(f.cost)}</td>` : ''}</tr>`;
+        return `<tr><td>${esc(fmtDate(v.en_route_at || v.on_site_at))}${v.acting_admin ? ` <span class="badge muted">by ${esc(v.acting_admin)}</span>` : ''}</td><td class="num">${fmtDur(f.travel)}</td><td class="num">${f.status === 'Done' ? fmtDur(f.site) : `<span class="badge ok">${f.status}</span>`}</td>${ctx.isAdmin ? `<td class="num">${aud(f.cost)}</td><td><button class="btn small ghost" data-visit="${v.id}">Edit</button></td>` : ''}</tr>`;
       });
-      timeHtml = `<div class="table-wrap"><table class="tbl"><thead><tr><th>Visit</th><th class="num">Travel</th><th class="num">On site</th>${ctx.isAdmin ? '<th class="num">Est. cost</th>' : ''}</tr></thead>
+      timeHtml = `<div class="table-wrap"><table class="tbl"><thead><tr><th>Visit</th><th class="num">Travel</th><th class="num">On site</th>${ctx.isAdmin ? '<th class="num">Est. cost</th><th></th>' : ''}</tr></thead>
         <tbody>${rows.join('')}</tbody>
-        <tfoot><tr><th>Total (${visits.length})</th><th class="num">${fmtDur(t)}</th><th class="num">${fmtDur(st)}</th>${ctx.isAdmin ? `<th class="num">${aud(c)}</th>` : ''}</tr></tfoot></table></div>`;
+        <tfoot><tr><th>Total (${visits.length})</th><th class="num">${fmtDur(t)}</th><th class="num">${fmtDur(st)}</th>${ctx.isAdmin ? `<th class="num">${aud(c)}</th><th></th>` : ''}</tr></tfoot></table></div>`;
     }
   } catch {}
 
@@ -137,7 +148,7 @@ export async function renderWorkOrder(el, ctx, { id }) {
     <div class="page-head"><div><a class="back" href="#/jobs">← Jobs</a><h1>${esc(w.title)}</h1>
       <p class="sub">${statusBadges(w)}</p></div>
       <div class="head-actions" id="acts"></div></div>
-    ${!ctx.isAdmin && isOpen(w) ? '<section class="card job-card" id="visitCard"></section>' : ''}
+    ${isOpen(w) ? '<section class="card job-card" id="visitCard"></section>' : ''}
     <div class="prop-grid">
       <div class="col">
         <section class="card">
@@ -174,20 +185,41 @@ export async function renderWorkOrder(el, ctx, { id }) {
     btn('✅ Mark complete', 'primary', () => openComplete(ctx, w));
   }
   if (ctx.isAdmin) {
+    // Change status to anything.
+    const menu = document.createElement('details'); menu.className = 'menu';
+    menu.innerHTML = `<summary class="btn">Status: ${STATUS[w.status][0]} ▾</summary><div class="menu-pop">
+      ${[['open', 'New'], ['accepted', 'Accepted'], ['completed', 'Completed'], ['cancelled', 'Cancelled']]
+        .map(([k, l]) => `<button type="button" data-status="${k}" ${k === w.status ? 'disabled' : ''}>${k === w.status ? '✓ ' : ''}${l}</button>`).join('')}</div>`;
+    acts.appendChild(menu);
+    menu.querySelectorAll('[data-status]').forEach((b) => b.onclick = async () => {
+      menu.open = false;
+      const to = b.dataset.status;
+      try {
+        if (to === 'completed') return openComplete(ctx, w);
+        if (to === 'cancelled') {
+          if (!(await confirmBox('Cancel this job? The trade will see it as cancelled.', { yes: 'Cancel job', danger: true }))) return;
+          await q(sb.rpc('work_order_action', { p_id: id, p_action: 'cancel' }));
+        } else {
+          if (!isOpen(w) || to === 'open') await q(sb.rpc('work_order_action', { p_id: id, p_action: 'reopen' }));
+          if (to === 'accepted') await q(sb.rpc('work_order_action', { p_id: id, p_action: 'accept' }));
+        }
+        toast(`Status changed to ${STATUS[to][0]}`); ctx.refresh();
+      } catch (e) { showError(e); }
+    });
     if (isOpen(w)) btn('Message trade', '', () => showJobMessage(w));
     btn('Edit', 'ghost', () => openNewJob(ctx, { edit: w }));
-    if (isOpen(w)) btn('Cancel job', 'ghost', async () => { if (await confirmBox('Cancel this job? The trade will see it as cancelled.', { yes: 'Cancel job', danger: true })) act('cancel', 'Job cancelled'); });
-    else btn('Reopen', 'ghost', () => act('reopen', 'Job reopened'));
     btn('Delete', 'danger ghost', async () => {
       if (!(await confirmBox('Delete this job completely? Its completion note stays on the property.', { yes: 'Delete', danger: true }))) return;
       try { await q(sb.from('work_orders').delete().eq('id', id)); toast('Job deleted'); ctx.go('jobs'); } catch (e) { showError(e); }
     });
   }
-  // Trade: log travel / on-site time against this job.
-  if (!ctx.isAdmin && isOpen(w)) {
+  el.querySelectorAll('[data-visit]').forEach((b) => b.onclick = () => openVisitEdit(visits.find((v) => v.id === b.dataset.visit), () => ctx.refresh()));
+
+  // Log travel / on-site time against this job. Admins can run it for the trade.
+  if (isOpen(w)) {
     visitCard(el.querySelector('#visitCard'), ctx, {
       workOrderId: w.id,
-      intro: 'Working on this job?',
+      intro: ctx.isAdmin ? `Log time for ${esc(w.trades?.business_name || 'the trade')}?` : 'Working on this job?',
       onFinished: () => {
         const m = modal({ title: 'Visit finished', body: `<p>Is <b>${esc(w.title)}</b> all done, or do you need to come back?</p>
           <div class="actions"><button class="btn" data-back>Coming back later</button><button class="btn primary" data-done>✅ Job complete</button></div>` });

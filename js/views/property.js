@@ -223,7 +223,8 @@ function openNoteForm(ctx, propertyId) {
  */
 export async function visitCard(card, ctx, { propertyId = null, workOrderId = null, intro = '', onFinished = null }) {
   if (!card) return;
-  let query = sb.from('jobs').select('*').eq('trade_id', ctx.me.trade_id).is('done_at', null).order('created_at', { ascending: false }).limit(1);
+  let query = sb.from('jobs').select('*').is('done_at', null).order('created_at', { ascending: false }).limit(1);
+  if (!ctx.isAdmin) query = query.eq('trade_id', ctx.me.trade_id);
   query = workOrderId ? query.eq('work_order_id', workOrderId) : query.eq('property_id', propertyId).is('work_order_id', null);
   let visit = null;
   try { visit = await q(query.maybeSingle()); } catch {}
@@ -253,7 +254,10 @@ export async function visitCard(card, ctx, { propertyId = null, workOrderId = nu
   const step = (s) => async (e) => {
     const btn = e.currentTarget; busy(btn, true, '…');
     try {
-      const v = await q(sb.rpc('job_step', { p_property: propertyId, p_step: s, p_work_order: workOrderId }));
+      // Admins run a job's timer on the trade's behalf.
+      const v = ctx.isAdmin && workOrderId
+        ? await q(sb.rpc('admin_visit_step', { p_work_order: workOrderId, p_step: s }))
+        : await q(sb.rpc('job_step', { p_property: propertyId, p_step: s, p_work_order: workOrderId }));
       visit = s === 'done' || s === 'cancel' ? null : v;
       draw();
       if (s === 'done' && onFinished) onFinished(v);

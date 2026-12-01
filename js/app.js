@@ -32,7 +32,7 @@ const ADMIN_ROUTES = [
   ['t/:id/edit', (el, c, p) => renderTradeEdit(el, c, p.id), 'trades'],
   ['jobs', renderWorkOrders, 'jobs'],
   ['w/:id', renderWorkOrder, 'jobs'],
-  ['timelog', renderJobs, 'time'],
+  ['timelog', (el, c) => renderWorkOrders(el, c, { tab: 'time' }), 'jobs'],
   ['timesheet', renderTimesheet, 'sheet'],
   ['audit', renderAudit, 'audit'],
   ['team', renderTeam, 'team'],
@@ -43,14 +43,14 @@ const TRADE_ROUTES = [
   ['p/:id', renderProperty, 'props'],
   ['jobs', renderWorkOrders, 'jobs'],
   ['w/:id', renderWorkOrder, 'jobs'],
-  ['timelog', renderJobs, 'time'],
+  ['timelog', (el, c) => renderWorkOrders(el, c, { tab: 'time' }), 'jobs'],
 ];
 
 const ADMIN_NAV = [
   ['dash', '', 'Dashboard'], ['props', 'properties', 'Properties'], ['trades', 'trades', 'Trades'],
-  ['jobs', 'jobs', 'Jobs'], ['time', 'timelog', 'Trade time'], ['sheet', 'timesheet', 'My timesheet'], ['audit', 'audit', 'Audit log'], ['team', 'team', 'Team'],
+  ['jobs', 'jobs', 'Jobs'], ['sheet', 'timesheet', 'My timesheet'], ['audit', 'audit', 'Audit log'], ['team', 'team', 'Team'],
 ];
-const TRADE_NAV = [['props', '', 'My properties'], ['jobs', 'jobs', 'Jobs'], ['time', 'timelog', 'Time log']];
+const TRADE_NAV = [['props', '', 'My properties'], ['jobs', 'jobs', 'Jobs']];
 
 function match(pattern, path) {
   const a = pattern.split('/').filter(Boolean), b = path.split('/').filter(Boolean);
@@ -197,5 +197,14 @@ async function boot() {
   if (session) start(session);
   else renderLogin(app);
 }
+
+// Keep drop-down menus on screen (flip to the left edge when they'd overflow).
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!d.classList?.contains('menu') || !d.open) return;
+  const pop = d.querySelector('.menu-pop'); if (!pop) return;
+  pop.style.left = '0'; pop.style.right = 'auto';
+  if (pop.getBoundingClientRect().right > window.innerWidth - 8) { pop.style.left = 'auto'; pop.style.right = '0'; }
+}, true);
 
 boot();

@@ -2,6 +2,7 @@ import { sb, q } from '../supabase.js';
 import { loginStatusMap, loginBadge, showInviteLink } from '../invites.js';
 import { startViewAs } from '../viewas.js';
 import { jobsPanel } from './workorders.js';
+import { openVisitEdit } from '../visits.js';
 import {
   esc, field, toast, showError, busy, confirmBox, modal, fmtDate, fmtDateTime, fmtTime, fmtDur, money,
   jobFigures, insuranceBadge, codeDue, daysUntil, timeAgo, multiline,
@@ -70,13 +71,13 @@ export async function renderDashboard(el, ctx) {
 }
 
 // ---------- jobs (admins: everyone; trades: their own) ----------
-export async function renderJobs(el, ctx) {
+export async function renderJobs(el, ctx, { embedded = false } = {}) {
   const month = new Date(); month.setDate(1);
   const state = { from: month.toISOString().slice(0, 10), to: '', trade: '', search: '' };
   const trades = ctx.isAdmin ? await q(sb.from('trades').select('id,business_name').order('business_name')) : [];
 
   el.innerHTML = `
-    <div class="page-head"><div><h1>${ctx.isAdmin ? 'Trade time log' : 'My time log'}</h1><p class="sub">Logged with the Heading there / I'm on site / Finished buttons on each property.</p></div></div>
+    ${embedded ? '<p class="hint">Every visit logged with Heading there / I\'m on site / Finished, on a job or a property.</p>' : `<div class="page-head"><div><h1>${ctx.isAdmin ? 'Trade time log' : 'My time log'}</h1></div></div>`}
     <div class="toolbar wrap">
       <label class="small-label">From <input type="date" id="from" value="${state.from}"></label>
       <label class="small-label">To <input type="date" id="to"></label>
@@ -104,12 +105,12 @@ export async function renderJobs(el, ctx) {
         <td>${fmtDate(j.en_route_at || j.on_site_at || j.created_at)}</td>
         <td>${fmtTime(j.en_route_at)}</td><td>${fmtTime(j.on_site_at)}</td><td>${j.done_at ? fmtTime(j.done_at) : `<span class="badge ok">${f.status}</span>`}</td>
         <td class="num">${fmtDur(f.travel)}</td><td class="num">${fmtDur(f.site)}</td>
-        ${ctx.isAdmin ? `<td class="num">${money(f.cost)}</td><td><button class="icon-btn" data-del="${j.id}" aria-label="Delete job">🗑</button></td>` : ''}
+        ${ctx.isAdmin ? `<td class="num">${money(f.cost)}</td><td><button class="btn small ghost" data-edit="${j.id}">Edit</button></td>` : ''}
       </tr>`;
     });
     out.innerHTML = jobs.length ? `
       <div class="stats small">
-        <div class="stat"><b>${jobs.length}</b><span>Jobs</span></div>
+        <div class="stat"><b>${jobs.length}</b><span>Visits</span></div>
         <div class="stat"><b>${fmtDur(tTravel)}</b><span>Travel</span></div>
         <div class="stat"><b>${fmtDur(tSite)}</b><span>On site</span></div>
         ${ctx.isAdmin ? `<div class="stat"><b>${money(tCost)}</b><span>Est. cost</span></div>` : ''}
@@ -119,11 +120,8 @@ export async function renderJobs(el, ctx) {
         <th class="num">Travel</th><th class="num">On site</th>${ctx.isAdmin ? '<th class="num">Est. cost</th><th></th>' : ''}
       </tr></thead><tbody>${rows.join('')}</tbody></table></div>
       ${ctx.isAdmin ? '<p class="hint">Estimated cost = (travel + on-site time) × the trade\'s hourly rate when the job started. Use it to check their invoice.</p>' : ''}`
-      : '<div class="empty-state small">No jobs in this period.</div>';
-    out.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
-      if (!(await confirmBox('Delete this job record?', { yes: 'Delete', danger: true }))) return;
-      try { await q(sb.from('jobs').delete().eq('id', b.dataset.del)); toast('Job deleted'); draw(); } catch (err) { showError(err); }
-    });
+      : '<div class="empty-state small">No visits in this period.</div>';
+    out.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => openVisitEdit(jobs.find((x) => x.id === b.dataset.edit), () => draw().catch(showError)));
   };
   const bind = (id, key) => el.querySelector(id)?.addEventListener(id === '#search' ? 'input' : 'change', (e) => { state[key] = e.target.value; draw().catch(showError); });
   bind('#from', 'from'); bind('#to', 'to'); bind('#trade', 'trade'); bind('#search', 'search');

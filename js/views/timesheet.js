@@ -170,17 +170,23 @@ export async function renderTimesheet(el, ctx) {
       ${groups.length ? `<h3>By property / task</h3><ul class="plain totals">${groups.map(([k, v]) => `<li><span>${esc(k)}</span><b>${fmtDur(v)}</b></li>`).join('')}</ul>` : ''}
       <h3>Entries</h3>
       ${done.length ? `<div class="entries">${done.map((r) => `
-        <button class="entry" data-edit="${r.id}">
-          <div class="entry-top"><b>${esc(label(r))}</b><span class="muted">${fmtTime(r.started_at)} · ${fmtDur(Number(r.accumulated_ms))}</span></div>
+        <div class="entry">
+          <div class="entry-top"><b>${esc(label(r))}</b><span class="muted">${fmtTime(r.started_at)}–${fmtTime(r.ended_at)} · ${fmtDur(Number(r.accumulated_ms))}</span></div>
           ${r.work_orders ? `<div class="muted small">Job: ${esc(r.work_orders.title)}</div>` : ''}
-          <div class="${r.note ? '' : 'muted'}">${r.note ? multiline(r.note) : 'No note — tap to add'}</div>
-        </button>`).join('')}</div>` : `<p class="muted">Nothing logged${state.day === today ? ' yet today' : ''}.</p>`}
+          <div class="${r.note ? '' : 'muted'}">${r.note ? multiline(r.note) : 'No note'}</div>
+          <div class="entry-acts"><button class="btn small ghost" data-edit="${r.id}">Edit</button><button class="btn small ghost danger-text" data-del="${r.id}">Delete</button></div>
+        </div>`).join('')}</div>` : `<p class="muted">Nothing logged${state.day === today ? ' yet today' : ''}.</p>`}
       <div class="actions left">
         <button class="btn" id="copyDay" ${done.length ? '' : 'disabled'}>Copy day summary</button>
         <button class="btn" id="csvWeek">Download week (CSV)</button>
         ${mine ? '<button class="btn ghost" id="addManual">+ Add time manually</button>' : ''}
       </div>`;
     el.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => openEdit(dayRows.find((r) => r.id === b.dataset.edit)));
+    el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
+      const r = dayRows.find((x) => x.id === b.dataset.del);
+      if (!(await confirmBox(`Delete ${label(r)} — ${fmtDur(Number(r.accumulated_ms))}?`, { yes: 'Delete', danger: true }))) return;
+      try { await q(sb.from('staff_time').delete().eq('id', r.id)); toast('Entry deleted'); loadDay(); } catch (err) { showError(err); }
+    });
     el.querySelector('#copyDay').onclick = () => copySummary(done, total, groups);
     el.querySelector('#csvWeek').onclick = () => downloadWeek();
     el.querySelector('#addManual')?.addEventListener('click', () => openEdit(null));
