@@ -1,0 +1,288 @@
+// Job requests: an admin sends a job to a trade; it stays open until the
+// trade marks it complete. (Table: work_orders.)
+import { sb, q, uploadPhoto, signedUrls } from '../supabase.js';
+import {
+  esc, multiline, field, toast, showError, busy, modal, confirmBox, gallery,
+  fmtDate, fmtDateTime, fmtDur, timeAgo, daysUntil, jobFigures, fullAddress,
+} from '../ui.js';
+import { BUSINESS_NAME, APP_NAME } from '../config.js';
+
+const STATUS = { open: ['New', 'warn'], accepted: ['Accepted', 'ok'], completed: ['Completed', 'muted'], cancelled: ['Cancelled', 'muted'] };
+const isOpen = (w) => w.status === 'open' || w.status === 'accepted';
+const overdue = (w) => isOpen(w) && w.due_date && daysUntil(w.due_date + 'T23:59:59') < 0;
+
+export function statusBadges(w) {
+  const [label, cls] = STATUS[w.status] || [w.status, 'muted'];
+  let out = `<span class="badge ${cls}">${label}</span>`;
+  if (w.priority === 'urgent' && isOpen(w)) out += ' <span class="badge danger">Urgent</span>';
+  if (overdue(w)) out += ` <span class="badge danger">Overdue — due ${esc(fmtDate(w.due_date))}</span>`;
+  else if (isOpen(w) && w.due_date) out += ` <span class="badge muted">Due ${esc(fmtDate(w.due_date))}</span>`;
+  return out;
+}
+
+// Open jobs first (urgent, then soonest due), then the rest newest first.
+function sortJobs(list) {
+  const rank = (w) => (isOpen(w) ? 0 : 1);
+  return list.sort((a, b) => rank(a) - rank(b)
+    || (isOpen(a) ? ((b.priority === 'urgent') - (a.priority === 'urgent')) || String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')) : 0)
+    || String(b.completed_at || b.created_at).localeCompare(String(a.completed_at || a.created_at)));
+}
+
+const SELECT = '*, properties(id,name,address,suburb,postcode), trades(id,business_name,contact_name,phone,email)';
+
+function jobRow(w, ctx, { showProperty = true, showTrade = true } = {}) {
+  const bits = [];
+  if (showProperty) bits.push(esc(w.properties?.name || 'Property'));
+  if (showTrade && ctx.isAdmin) bits.push(esc(w.trades?.business_name || ''));
+  bits.push(w.status === 'completed' ? `done ${esc(timeAgo(w.completed_at))}` : `sent ${esc(timeAgo(w.created_at))}`);
+  return `<a class="wo-row ${w.priority === 'urgent' && isOpen(w) ? 'urgent' : ''}" href="#/w/${w.id}">
+    <div class="wo-main"><b>${esc(w.title)}</b><div class="muted">${bits.filter(Boolean).join(' · ')}</div></div>
+    <div class="wo-badges">${statusBadges(w)}</div></a>`;
+}
+
+// ---------- small panel used on the trade's home, property pages, trade profiles, dashboard ----------
+export async function jobsPanel(card, ctx, { propertyId = null, tradeId = null, openOnly = false, title = 'Jobs', newButton = true, emptyText = 'No jobs.' } = {}) {
+  if (!card) return;
+  let query = sb.from('work_orders').select(SELECT).order('created_at', { ascending: false }).limit(50);
+  if (propertyId) query = query.eq('property_id', propertyId);
+  if (tradeId) query = query.eq('trade_id', tradeId);
+  if (openOnly) query = query.in('status', ['open', 'accepted']);
+  let list = [];
+  try { list = sortJobs(await q(query)); } catch (e) { card.innerHTML = ''; return; }
+  const open = list.filter(isOpen);
+  const shown = openOnly ? open : list.slice(0, 8);
+  card.innerHTML = `<div class="card-head"><h2>${esc(title)}${open.length ? ` <span class="badge warn">${open.length} open</span>` : ''}</h2>
+      ${ctx.isAdmin && newButton ? '<button class="btn primary small" data-newjob>+ New job</button>' : ''}</div>
+    ${shown.length ? `<div class="wo-list">${shown.map((w) => jobRow(w, ctx, { showProperty: !propertyId, showTrade: !tradeId })).join('')}</div>`
+      : `<p class="muted">${esc(emptyText)}</p>`}
+    ${!openOnly && list.length > shown.length ? `<a class="small-link" href="#/jobs">See all jobs</a>` : ''}`;
+  card.querySelector('[data-newjob]')?.addEventListener('click', () => openNewJob(ctx, { propertyId, tradeId }));
+}
+
+// ---------- Jobs page ----------
+export async function renderWorkOrders(el, ctx) {
+  const state = { status: 'open', trade: '', search: '' };
+  const trades = ctx.isAdmin ? await q(sb.from('trades').select('id,business_name').order('business_name')) : [];
+  el.innerHTML = `
+    <div class="page-head"><div><h1>Jobs</h1><p class="sub">${ctx.isAdmin ? 'Jobs sent to trades. They stay open until the trade marks them complete.' : 'Jobs the office has sent you. Tap one for details, then mark it complete when done.'}</p></div>
+      ${ctx.isAdmin ? '<button class="btn primary" id="newJob">+ New job</button>' : ''}</div>
+    <div class="toolbar wrap">
+      <div class="seg" id="seg">
+        <button data-s="open" class="on">Open</button><button data-s="completed">Completed</button><button data-s="all">All</button>
+      </div>
+      ${ctx.isAdmin ? `<select id="trade"><option value="">All trades</option>${trades.map((t) => `<option value="${t.id}">${esc(t.business_name)}</option>`).join('')}</select>` : ''}
+      <input type="search" id="search" placeholder="Search job or property…">
+    </div>
+    <div id="out"><div class="loading">Loading…</div></div>`;
+  const out = el.querySelector('#out');
+  let all = [];
+  const load = async () => { all = sortJobs(await q(sb.from('work_orders').select(SELECT).order('created_at', { ascending: false }).limit(1000))); draw(); };
+  const draw = () => {
+    const w = state.search.toLowerCase();
+    const rows = all.filter((j) => (state.status === 'all' || (state.status === 'open' ? isOpen(j) : j.status === state.status))
+      && (!state.trade || j.trade_id === state.trade)
+      && `${j.title} ${j.description || ''} ${j.properties?.name} ${j.properties?.address} ${j.properties?.suburb}`.toLowerCase().includes(w));
+    const openCount = all.filter(isOpen).length, overdueCount = all.filter(overdue).length;
+    out.innerHTML = `${state.status === 'open' && all.length ? `<div class="stats small">
+        <div class="stat"><b>${openCount}</b><span>Open</span></div>
+        <div class="stat ${overdueCount ? 'warn' : ''}"><b>${overdueCount}</b><span>Overdue</span></div>
+        <div class="stat"><b>${all.filter((j) => j.status === 'completed' && Date.now() - new Date(j.completed_at) < 7 * 864e5).length}</b><span>Done this week</span></div></div>` : ''}
+      ${rows.length ? `<div class="wo-list card flush">${rows.map((j) => jobRow(j, ctx)).join('')}</div>`
+        : `<div class="empty-state small">${state.status === 'open' ? 'No open jobs. 🎉' : 'Nothing here.'}</div>`}`;
+  };
+  el.querySelectorAll('#seg button').forEach((b) => b.onclick = () => {
+    el.querySelectorAll('#seg button').forEach((x) => x.classList.toggle('on', x === b)); state.status = b.dataset.s; draw();
+  });
+  el.querySelector('#trade')?.addEventListener('change', (e) => { state.trade = e.target.value; draw(); });
+  el.querySelector('#search').addEventListener('input', (e) => { state.search = e.target.value; draw(); });
+  el.querySelector('#newJob')?.addEventListener('click', () => openNewJob(ctx, {}));
+  await load();
+  const onLive = (e) => { if (e.detail === 'workorders') load().catch(() => {}); };
+  window.addEventListener('hub:live', onLive);
+  ctx.onLeave(() => window.removeEventListener('hub:live', onLive));
+}
+
+// ---------- one job ----------
+export async function renderWorkOrder(el, ctx, { id }) {
+  const w = await q(sb.from('work_orders').select(SELECT).eq('id', id).maybeSingle());
+  if (!w) { el.innerHTML = '<div class="empty-state"><h2>Job not found</h2><p>It may have been deleted, or it was sent to someone else.</p><a class="btn" href="#/jobs">Back to jobs</a></div>'; return; }
+
+  // Completion photos live on the note created when the job was completed.
+  let photos = [], urls = {};
+  if (w.completion_note_id) {
+    try {
+      photos = await q(sb.from('job_note_photos').select('*').eq('note_id', w.completion_note_id));
+      urls = await signedUrls('job-photos', photos.map((p) => p.path));
+    } catch {}
+  }
+  // Time this trade logged at this property while the job was open.
+  let timeHtml = '';
+  try {
+    const visits = await q(sb.from('jobs').select('*').eq('property_id', w.property_id).eq('trade_id', w.trade_id)
+      .gte('created_at', w.created_at).lte('created_at', w.completed_at || new Date().toISOString()));
+    if (visits.length) {
+      let t = 0, s = 0, c = 0;
+      visits.forEach((v) => { const f = jobFigures(v); t += f.travel || 0; s += f.site || 0; c += f.cost || 0; });
+      timeHtml = `<p><b>Time logged:</b> ${visits.length} visit${visits.length === 1 ? '' : 's'} · travel ${fmtDur(t)} · on site ${fmtDur(s)}${ctx.isAdmin && c ? ` · est. ${c.toLocaleString('en-AU', { style: 'currency', currency: 'AUD' })}` : ''}</p>`;
+    }
+  } catch {}
+
+  const p = w.properties || {};
+  el.innerHTML = `
+    <div class="page-head"><div><a class="back" href="#/jobs">← Jobs</a><h1>${esc(w.title)}</h1>
+      <p class="sub">${statusBadges(w)}</p></div>
+      <div class="head-actions" id="acts"></div></div>
+    <div class="prop-grid">
+      <div class="col">
+        <section class="card">
+          <h2>Details</h2>
+          ${w.description ? `<p>${multiline(w.description)}</p>` : '<p class="muted">No extra details.</p>'}
+          <dl class="dl">
+            <dt>Property</dt><dd><a href="#/p/${p.id}">${esc(p.name || '')}</a><div class="muted">${esc(fullAddress(p))}</div></dd>
+            ${ctx.isAdmin ? `<dt>Trade</dt><dd><a href="#/t/${w.trades?.id}">${esc(w.trades?.business_name || '')}</a></dd>` : ''}
+            <dt>Priority</dt><dd>${w.priority === 'urgent' ? '<span class="badge danger">Urgent</span>' : 'Normal'}</dd>
+            <dt>Due</dt><dd>${w.due_date ? esc(fmtDate(w.due_date)) : '—'}</dd>
+            <dt>Sent</dt><dd>${esc(fmtDateTime(w.created_at))}${w.created_by_name ? ` by ${esc(w.created_by_name)}` : ''}</dd>
+            ${w.accepted_at ? `<dt>Accepted</dt><dd>${esc(fmtDateTime(w.accepted_at))}</dd>` : ''}
+          </dl>
+          ${timeHtml}
+        </section>
+      </div>
+      <div class="col">
+        ${w.status === 'completed' ? `<section class="card done-card"><h2>✅ Completed</h2>
+          <p>${esc(fmtDateTime(w.completed_at))}${w.completed_by_name ? ` by ${esc(w.completed_by_name)}` : ''}</p>
+          ${w.completion_note ? `<p>${multiline(w.completion_note)}</p>` : ''}
+          ${gallery(photos, urls, { label: () => '' })}</section>` : ''}
+        ${w.status === 'cancelled' ? '<section class="card"><h2>Cancelled</h2><p class="muted">This job was cancelled by the office.</p></section>' : ''}
+        <section class="card"><a class="btn block" href="#/p/${p.id}">Open property — key safe, map & notes</a></section>
+      </div>
+    </div>`;
+
+  const acts = el.querySelector('#acts');
+  const btn = (label, cls, fn) => { const b = document.createElement('button'); b.className = `btn ${cls}`; b.textContent = label; b.onclick = fn; acts.appendChild(b); };
+  const act = async (action, msg) => {
+    try { await q(sb.rpc('work_order_action', { p_id: id, p_action: action })); toast(msg); ctx.refresh(); } catch (e) { showError(e); }
+  };
+  if (isOpen(w)) {
+    if (w.status === 'open' && !ctx.isAdmin) btn('Accept job', '', () => act('accept', 'Accepted — the office can see you’re on it'));
+    btn('✅ Mark complete', 'primary', () => openComplete(ctx, w));
+  }
+  if (ctx.isAdmin) {
+    if (isOpen(w)) btn('Message trade', '', () => showJobMessage(w));
+    btn('Edit', 'ghost', () => openNewJob(ctx, { edit: w }));
+    if (isOpen(w)) btn('Cancel job', 'ghost', async () => { if (await confirmBox('Cancel this job? The trade will see it as cancelled.', { yes: 'Cancel job', danger: true })) act('cancel', 'Job cancelled'); });
+    else btn('Reopen', 'ghost', () => act('reopen', 'Job reopened'));
+    btn('Delete', 'danger ghost', async () => {
+      if (!(await confirmBox('Delete this job completely? Its completion note stays on the property.', { yes: 'Delete', danger: true }))) return;
+      try { await q(sb.from('work_orders').delete().eq('id', id)); toast('Job deleted'); ctx.go('jobs'); } catch (e) { showError(e); }
+    });
+  }
+  const onLive = (e) => { if (e.detail === 'workorders') ctx.refresh(); };
+  window.addEventListener('hub:live', onLive);
+  ctx.onLeave(() => window.removeEventListener('hub:live', onLive));
+}
+
+// ---------- mark complete (note + after photos) ----------
+function openComplete(ctx, w) {
+  const m = modal({ title: `Complete: ${w.title}`, body: `
+    <form id="cf">
+      <label class="field"><span>What did you do?</span><textarea name="note" rows="4" placeholder="e.g. Replaced washer and tested — no more leak."></textarea></label>
+      <label class="field"><span>Photos (optional)</span><input type="file" name="photos" accept="image/*" multiple></label>
+      <p class="hint">This also goes on the property's job notes so the next person can see it.</p>
+      <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Mark complete</button></div>
+    </form>` });
+  m.el.querySelector('#cf').onsubmit = async (e) => {
+    e.preventDefault(); const f = e.target; const b = f.querySelector('.primary'); busy(b, true);
+    try {
+      const noteId = await q(sb.rpc('work_order_action', { p_id: w.id, p_action: 'complete', p_note: f.note.value }));
+      for (const file of f.photos.files) {
+        b.textContent = 'Uploading photos…';
+        const path = await uploadPhoto('job-photos', `${w.property_id}/${noteId}`, file);
+        await q(sb.from('job_note_photos').insert({ note_id: noteId, property_id: w.property_id, kind: 'after', path }));
+      }
+      m.close(); toast('Job complete — thanks!'); ctx.refresh();
+    } catch (err) { busy(b, false); showError(err); }
+  };
+}
+
+// ---------- new / edit job (admins) ----------
+export async function openNewJob(ctx, { propertyId = null, tradeId = null, edit = null } = {}) {
+  const [props, trades] = await Promise.all([
+    q(sb.from('properties').select('id,name,suburb').eq('archived', false).order('name')),
+    q(sb.from('trades').select('id,business_name,trade_type').eq('active', true).order('business_name')),
+  ]);
+  const v = edit || { property_id: propertyId, trade_id: tradeId, priority: 'normal' };
+  const m = modal({ title: edit ? 'Edit job' : 'New job', wide: true, body: `
+    <form id="jf">
+      ${field('What needs doing', 'title', v.title || '', { required: true, placeholder: 'e.g. Fix leaking tap in unit 4' })}
+      ${field('Details', 'description', v.description || '', { textarea: true, rows: 4, placeholder: 'Anything they need to know: unit number, contact, what was reported…' })}
+      <div class="grid2">
+        ${field('Property', 'property_id', v.property_id || '', { options: [['', 'Choose a property…'], ...props.map((p) => [p.id, `${p.name}${p.suburb ? ` — ${p.suburb}` : ''}`])] })}
+        ${field('Trade', 'trade_id', v.trade_id || '', { options: [['', 'Choose a trade…'], ...trades.map((t) => [t.id, `${t.business_name}${t.trade_type ? ` (${t.trade_type})` : ''}`])] })}
+        ${field('Priority', 'priority', v.priority, { options: [['normal', 'Normal'], ['urgent', 'Urgent']] })}
+        ${field('Due date (optional)', 'due_date', v.due_date || '', { type: 'date' })}
+      </div>
+      ${edit ? '' : '<label class="check"><input type="checkbox" name="grant" checked> Give this trade access to the property if they don\'t have it</label>'}
+      <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">${edit ? 'Save' : 'Create job'}</button></div>
+    </form>` });
+  m.el.querySelector('#jf').onsubmit = async (e) => {
+    e.preventDefault(); const f = e.target; const b = f.querySelector('.primary');
+    if (!f.property_id.value || !f.trade_id.value) { toast('Choose a property and a trade.', 'error'); return; }
+    busy(b, true);
+    const row = {
+      title: f.title.value.trim(), description: f.description.value.trim() || null,
+      property_id: f.property_id.value, trade_id: f.trade_id.value,
+      priority: f.priority.value, due_date: f.due_date.value || null,
+    };
+    try {
+      if (edit) {
+        await q(sb.from('work_orders').update(row).eq('id', edit.id));
+        m.close(); toast('Saved'); ctx.refresh(); return;
+      }
+      const job = await q(sb.from('work_orders').insert(row).select(SELECT).single());
+      if (f.grant.checked) {
+        const has = await q(sb.from('access').select('id,expires_at').eq('trade_id', row.trade_id).eq('property_id', row.property_id).maybeSingle());
+        if (!has) await q(sb.from('access').insert({ trade_id: row.trade_id, property_id: row.property_id, granted_by: ctx.me.email }));
+        else if (has.expires_at && new Date(has.expires_at) < new Date()) await q(sb.from('access').update({ expires_at: null }).eq('id', has.id));
+      }
+      m.close(); toast('Job created — it’s in their app now');
+      showJobMessage(job);
+      ctx.refresh();
+    } catch (err) { busy(b, false); showError(err); }
+  };
+}
+
+// ---------- message to send the trade ----------
+export function showJobMessage(w) {
+  const p = w.properties || {}, t = w.trades || {};
+  const url = `${location.origin}/#/w/${w.id}`;
+  const first = (t.contact_name || '').split(' ')[0] || 'there';
+  const subject = `${w.priority === 'urgent' ? 'URGENT: ' : ''}New job — ${w.title} (${p.name || ''})`;
+  const msg =
+`Hi ${first},
+
+${w.priority === 'urgent' ? 'URGENT — ' : ''}${BUSINESS_NAME} has a new job for you:
+
+${w.title}
+${p.name || ''}, ${fullAddress(p)}${w.due_date ? `\nDue: ${fmtDate(w.due_date)}` : ''}${w.description ? `\n\n${w.description}` : ''}
+
+Details, key safe and directions are in the ${BUSINESS_NAME} ${APP_NAME}:
+${url}
+
+Please mark it complete in the app when you're done.
+
+${BUSINESS_NAME}`;
+  const phone = (t.phone || '').replace(/[^\d+]/g, '');
+  const m = modal({ title: 'Let the trade know', wide: true, body: `
+    <p class="hint">The job is already in their app. If you'd like to give them a heads-up, copy this into a text or email.</p>
+    <label class="field"><span>Message</span><textarea id="jm" rows="12" readonly>${esc(msg)}</textarea></label>
+    <div class="actions">
+      ${phone ? `<a class="btn ghost" href="sms:${esc(phone)}?&body=${encodeURIComponent(msg)}">Text ${esc(t.contact_name || 'them')}</a>` : ''}
+      ${t.email ? `<a class="btn ghost" href="mailto:${encodeURIComponent(t.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(msg)}">Email</a>` : ''}
+      <button class="btn primary" id="copyJm">Copy message</button>
+    </div>` });
+  m.el.querySelector('#copyJm').onclick = async () => {
+    try { await navigator.clipboard.writeText(msg); toast('Message copied'); }
+    catch { const ta = m.el.querySelector('#jm'); ta.focus(); ta.select(); toast('Press and hold to copy'); }
+  };
+}

@@ -4,6 +4,7 @@ import {
   fmtDur, money, jobFigures, codeDue, daysUntil, timeAgo, mapsEmbed, mapsDirections, fullAddress,
 } from '../ui.js';
 import { ACCESS_WARNING_DAYS } from '../config.js';
+import { jobsPanel } from './workorders.js';
 
 // The property "file note": everything a trade needs on site.
 export async function renderProperty(el, ctx, { id }) {
@@ -33,6 +34,7 @@ export async function renderProperty(el, ctx, { id }) {
       ${ctx.isAdmin ? `<div class="head-actions"><a class="btn" href="#/p/${p.id}/edit">Edit details</a></div>` : ''}
     </div>
 
+    <section class="card" id="woCard"></section>
     ${ctx.isAdmin ? '' : `<section class="card job-card" id="jobCard"></section>`}
 
     <div class="prop-grid">
@@ -145,6 +147,13 @@ export async function renderProperty(el, ctx, { id }) {
       toast('Note deleted'); ctx.refresh();
     } catch (err) { showError(err); }
   });
+
+  // --- job requests at this property ---
+  const drawWo = () => jobsPanel(el.querySelector('#woCard'), ctx, { propertyId: id, title: ctx.isAdmin ? 'Jobs at this property' : 'Your jobs here', emptyText: ctx.isAdmin ? 'No jobs sent for this property yet.' : 'No jobs for you here right now.' });
+  drawWo();
+  const onWo = (e) => { if (e.detail === 'workorders') drawWo(); };
+  window.addEventListener('hub:live', onWo);
+  ctx.onLeave(() => window.removeEventListener('hub:live', onWo));
 
   // --- trade: en route / on site / done ---
   if (!ctx.isAdmin) drawJobCard(el.querySelector('#jobCard'), ctx, id, myJob);

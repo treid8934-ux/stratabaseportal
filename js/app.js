@@ -8,6 +8,7 @@ import { renderImport } from './views/import.js';
 import { renderTradeList, renderTradeProfile, renderTradeEdit } from './views/trades.js';
 import { renderDashboard, renderJobs, renderAudit, renderTeam, renderAccounts } from './views/admin.js';
 import { viewingAs, backToMyAccount } from './viewas.js';
+import { renderWorkOrders, renderWorkOrder } from './views/workorders.js';
 
 const app = document.getElementById('app');
 let ctx = null;          // { user, me, isAdmin, isOwner, settings }
@@ -28,7 +29,9 @@ const ADMIN_ROUTES = [
   ['trades/new', (el, c) => renderTradeEdit(el, c, null), 'trades'],
   ['t/:id', renderTradeProfile, 'trades'],
   ['t/:id/edit', (el, c, p) => renderTradeEdit(el, c, p.id), 'trades'],
-  ['jobs', renderJobs, 'jobs'],
+  ['jobs', renderWorkOrders, 'jobs'],
+  ['w/:id', renderWorkOrder, 'jobs'],
+  ['timelog', renderJobs, 'time'],
   ['audit', renderAudit, 'audit'],
   ['team', renderTeam, 'team'],
   ['accounts', renderAccounts, 'accounts'],
@@ -36,14 +39,16 @@ const ADMIN_ROUTES = [
 const TRADE_ROUTES = [
   ['', renderPropertyList, 'props'],
   ['p/:id', renderProperty, 'props'],
-  ['jobs', renderJobs, 'jobs'],
+  ['jobs', renderWorkOrders, 'jobs'],
+  ['w/:id', renderWorkOrder, 'jobs'],
+  ['timelog', renderJobs, 'time'],
 ];
 
 const ADMIN_NAV = [
   ['dash', '', 'Dashboard'], ['props', 'properties', 'Properties'], ['trades', 'trades', 'Trades'],
-  ['jobs', 'jobs', 'Jobs'], ['audit', 'audit', 'Audit log'], ['team', 'team', 'Team'],
+  ['jobs', 'jobs', 'Jobs'], ['time', 'timelog', 'Time log'], ['audit', 'audit', 'Audit log'], ['team', 'team', 'Team'],
 ];
-const TRADE_NAV = [['props', '', 'My properties'], ['jobs', 'jobs', 'My jobs']];
+const TRADE_NAV = [['props', '', 'My properties'], ['jobs', 'jobs', 'Jobs'], ['time', 'timelog', 'Time log']];
 
 function match(pattern, path) {
   const a = pattern.split('/').filter(Boolean), b = path.split('/').filter(Boolean);
@@ -129,7 +134,9 @@ function startRealtime() {
   if (ctx.isAdmin) {
     ch.on('postgres_changes', { event: '*', schema: 'public', table: 'jobs' }, () => onLive('jobs'));
     ch.on('postgres_changes', { event: '*', schema: 'public', table: 'access' }, () => onLive('access'));
+    ch.on('postgres_changes', { event: '*', schema: 'public', table: 'work_orders' }, () => onLive('workorders'));
   } else if (ctx.me.trade_id) {
+    ch.on('postgres_changes', { event: '*', schema: 'public', table: 'work_orders', filter: `trade_id=eq.${ctx.me.trade_id}` }, () => onLive('workorders'));
     // Access given or removed → the trade's list updates instantly.
     ch.on('postgres_changes', { event: '*', schema: 'public', table: 'access', filter: `trade_id=eq.${ctx.me.trade_id}` }, () => onLive('access'));
   }

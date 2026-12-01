@@ -2,6 +2,7 @@ import { sb, q } from '../supabase.js';
 import { esc, field, formValues, toast, showError, busy, codeDue, daysUntil, fmtDate, confirmBox } from '../ui.js';
 import { ACCESS_WARNING_DAYS } from '../config.js';
 import { downloadTemplate, pickImportFile } from './import.js';
+import { jobsPanel } from './workorders.js';
 
 // ---------- list (admins: all properties; trades: only theirs) ----------
 export async function renderPropertyList(el, ctx) {
@@ -43,6 +44,16 @@ export async function renderPropertyList(el, ctx) {
       ${ctx.isAdmin ? '<label class="check"><input type="checkbox" id="arch"> Show archived</label>' : ''}
     </div>
     <div id="list" class="prop-list"></div>`;
+  if (!ctx.isAdmin) {
+    // Trades: jobs to do sit at the top of their home screen.
+    const wo = document.createElement('section'); wo.className = 'card'; wo.id = 'woCard';
+    el.querySelector('.page-head').after(wo);
+    const drawWo = () => jobsPanel(wo, ctx, { tradeId: ctx.me.trade_id, openOnly: true, title: 'Jobs to do', emptyText: 'Nothing to do right now. New jobs from the office will show up here.' });
+    drawWo();
+    const onWo = (e) => { if (e.detail === 'workorders') drawWo(); };
+    window.addEventListener('hub:live', onWo);
+    ctx.onLeave(() => window.removeEventListener('hub:live', onWo));
+  }
 
   const list = el.querySelector('#list');
   const draw = () => {

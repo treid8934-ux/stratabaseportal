@@ -1,5 +1,5 @@
 -- =====================================================================
--- Strata Base Trades Hub — Supabase setup script
+-- Stratabase Trades Hub — Supabase setup script
 -- Run this ONCE in Supabase: SQL Editor → New query → paste → Run.
 --
 -- BEFORE YOU RUN IT: scroll to the bottom ("STEP 7 — first users") and

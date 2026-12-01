@@ -1,13 +1,15 @@
 import { sb, q } from '../supabase.js';
 import { loginStatusMap, loginBadge, showInviteLink } from '../invites.js';
 import { startViewAs } from '../viewas.js';
+import { jobsPanel } from './workorders.js';
 import {
   esc, multiline, field, formValues, toast, showError, busy, confirmBox, modal, insuranceBadge,
   fmtDate, fmtDur, money, jobFigures, timeAgo, daysUntil,
 } from '../ui.js';
 import { INSURANCE_WARNING_DAYS } from '../config.js';
 
-const TRADE_TYPES = ['Plumber', 'Electrician', 'Locksmith', 'Handyman', 'Painter', 'Carpenter', 'Roofer', 'Gardener', 'Cleaner', 'Pest control', 'Fire services', 'Builder', 'Other'];
+const TRADE_TYPES = ['Builder', 'Caretaker', 'Carpenter', 'Cleaner', 'Electrician', 'Fire services', 'Gardener', 'Handyman', 'Locksmith', 'Painter', 'Pest control', 'Plumber', 'Roofer'];
+const OTHER = '__other';
 
 // ---------- directory (admins only) ----------
 export async function renderTradeList(el, ctx) {
@@ -87,8 +89,9 @@ export async function renderTradeProfile(el, ctx, { id }) {
           <p>${t.admin_notes ? multiline(t.admin_notes) : '<span class="muted">Nothing yet.</span>'}</p></section>
       </div>
       <div class="col">
+        <section class="card" id="woCard"></section>
         <section class="card" id="accessCard"><h2>Property access</h2><div class="loading">Loading…</div></section>
-        <section class="card"><h2>Recent jobs</h2>
+        <section class="card"><h2>Recent time logged</h2>
           ${jobs.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Property</th><th>Date</th><th class="num">Time</th><th class="num">Est. cost</th></tr></thead><tbody>
             ${jobs.map((j) => { const f = jobFigures(j); return `<tr><td>${esc(j.properties?.name || '—')}</td><td>${fmtDate(j.en_route_at || j.on_site_at)}</td>
               <td class="num">${f.status === 'Done' ? fmtDur((f.travel || 0) + (f.site || 0)) : `<span class="badge ok">${f.status}</span>`}</td><td class="num">${money(f.cost)}</td></tr>`; }).join('')}
@@ -103,6 +106,7 @@ export async function renderTradeProfile(el, ctx, { id }) {
 
   el.querySelector('#addLogin').onclick = () => addLogin(ctx, t);
   drawTradeAccess(el.querySelector('#accessCard'), ctx, t);
+  jobsPanel(el.querySelector('#woCard'), ctx, { tradeId: id, title: 'Jobs', emptyText: 'No jobs sent to this trade yet.' });
   const byId = Object.fromEntries(logins.map((m) => [m.id, m]));
   el.querySelectorAll('[data-link]').forEach((b) => b.onclick = async () => { await showInviteLink(byId[b.dataset.link]); ctx.refresh(); });
   el.querySelectorAll('[data-viewas]').forEach((b) => b.onclick = async () => {
@@ -156,7 +160,11 @@ export async function renderTradeEdit(el, ctx, id) {
     <form id="f" class="card form">
       <div class="grid2">
         ${field('Business name', 'business_name', t.business_name, { required: true })}
-        ${field('Trade type', 'trade_type', t.trade_type || '', { options: [['', 'Choose…'], ...TRADE_TYPES.map((x) => [x, x])] })}
+        ${(() => {
+          const custom = t.trade_type && !TRADE_TYPES.includes(t.trade_type);
+          return `${field('Trade type', 'trade_type', custom ? OTHER : (t.trade_type || ''), { options: [['', 'Choose…'], ...TRADE_TYPES.map((x) => [x, x]), [OTHER, 'Other — type your own…']] })}
+          <label class="field" id="otherTypeWrap" ${custom ? '' : 'hidden'}><span>Your trade type</span><input name="trade_type_other" id="f-trade_type_other" value="${esc(custom ? t.trade_type : '')}" placeholder="e.g. Glazier, Arborist, Lift technician"></label>`;
+        })()}
         ${field('Contact name', 'contact_name', t.contact_name)}
         ${field('Phone', 'phone', t.phone, { type: 'tel' })}
         ${field('Business email', 'email', t.email, { type: 'email' })}
@@ -175,12 +183,21 @@ export async function renderTradeEdit(el, ctx, id) {
     </form>`;
 
   const form = el.querySelector('#f');
+  const typeSel = form.querySelector('[name=trade_type]');
+  typeSel.addEventListener('change', () => {
+    const other = typeSel.value === OTHER;
+    form.querySelector('#otherTypeWrap').hidden = !other;
+    if (other) form.querySelector('#f-trade_type_other').focus();
+  });
   form.onsubmit = async (e) => {
     e.preventDefault();
     const btn = form.querySelector('[type=submit]'); busy(btn, true);
     const v = formValues(form);
     const loginEmail = v.login_email?.toLowerCase();
     delete v.login_email;
+    if (v.trade_type === OTHER) v.trade_type = v.trade_type_other || null;
+    delete v.trade_type_other;
+    if (form.querySelector('[name=trade_type]').value === OTHER && !v.trade_type) { busy(btn, false); toast('Type the trade type, or pick one from the list.', 'error'); return; }
     v.active = form.querySelector('[name=active]').checked;
     if (v.hourly_rate != null) v.hourly_rate = Number(v.hourly_rate);
     try {

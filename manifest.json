@@ -1,6 +1,6 @@
 {
-  "name": "Strata Base Trades Hub",
-  "short_name": "Strata Base",
+  "name": "Stratabase Trades Hub",
+  "short_name": "Stratabase",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f4f3ef",

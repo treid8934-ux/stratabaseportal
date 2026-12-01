@@ -1,6 +1,7 @@
 import { sb, q } from '../supabase.js';
 import { loginStatusMap, loginBadge, showInviteLink } from '../invites.js';
 import { startViewAs } from '../viewas.js';
+import { jobsPanel } from './workorders.js';
 import {
   esc, field, toast, showError, busy, confirmBox, modal, fmtDate, fmtDateTime, fmtTime, fmtDur, money,
   jobFigures, insuranceBadge, codeDue, daysUntil, timeAgo, multiline,
@@ -28,6 +29,7 @@ export async function renderDashboard(el, ctx) {
 
     el.innerHTML = `
       <div class="page-head"><h1>Dashboard</h1></div>
+      <section class="card" id="dashJobs"></section>
       <div class="stats">
         <div class="stat"><b>${onSite.length}</b><span>On site now</span></div>
         <div class="stat"><b>${enRoute.length}</b><span>En route</span></div>
@@ -59,10 +61,11 @@ export async function renderDashboard(el, ctx) {
         </div>
       </div>`;
   };
-  await draw();
-  const onLive = (e) => { if (e.detail === 'jobs' || e.detail === 'notes') draw().catch(() => {}); };
+  const drawAll = async () => { await draw(); await jobsPanel(el.querySelector('#dashJobs'), ctx, { openOnly: true, title: 'Open jobs', emptyText: 'No open jobs right now.' }); };
+  await drawAll();
+  const onLive = (e) => { if (['jobs', 'notes', 'workorders'].includes(e.detail)) drawAll().catch(() => {}); };
   window.addEventListener('hub:live', onLive);
-  const tick = setInterval(() => draw().catch(() => {}), 60000);
+  const tick = setInterval(() => drawAll().catch(() => {}), 60000);
   ctx.onLeave(() => { window.removeEventListener('hub:live', onLive); clearInterval(tick); });
 }
 
@@ -73,7 +76,7 @@ export async function renderJobs(el, ctx) {
   const trades = ctx.isAdmin ? await q(sb.from('trades').select('id,business_name').order('business_name')) : [];
 
   el.innerHTML = `
-    <div class="page-head"><h1>${ctx.isAdmin ? 'Jobs' : 'My jobs'}</h1></div>
+    <div class="page-head"><div><h1>${ctx.isAdmin ? 'Time log' : 'My time log'}</h1><p class="sub">Logged with the Heading there / I'm on site / Finished buttons on each property.</p></div></div>
     <div class="toolbar wrap">
       <label class="small-label">From <input type="date" id="from" value="${state.from}"></label>
       <label class="small-label">To <input type="date" id="to"></label>

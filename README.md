@@ -1,4 +1,4 @@
-# Strata Base Trades Hub
+# Stratabase Trades Hub
 
 Everyone logs in with their email and a PIN they choose from a personal link. Trades see only the properties they've been given. On each property they get the key safe code (every reveal is logged), photos, a map, the emergency info and job notes. Staff manage properties, trades and access from a desktop layout. Changes to access apply straight away.
 
@@ -20,7 +20,7 @@ index.html            the page shell
 manifest.json         makes it installable on a phone home screen
 vercel.json           security headers for Vercel
 css/styles.css        all the styling
-icons/                placeholder logo: swap for the Strata Base logo (same file names)
+icons/                placeholder logo: swap for the Stratabase logo (same file names)
 js/config.js          ← your Supabase URL and key go here
 js/app.js             logins, menu, page routing, live updates
 js/supabase.js        connection to Supabase
@@ -35,7 +35,7 @@ supabase/setup.sql    the database setup script, which you run once
 
 ### 1. Create the Supabase project
 1. Go to **supabase.com**, sign up (GitHub login is easiest), then click **New project**.
-2. Name it `strata-base-hub`, set a strong database password (save it in your password manager) and set the **Region to Sydney (ap-southeast-2)**.
+2. Name it `stratabaseportal`, set a strong database password (save it in your password manager) and set the **Region to Sydney (ap-southeast-2)**.
 3. Wait a minute or two for it to finish setting up.
 
 ### 2. Run the setup script
@@ -70,14 +70,22 @@ How it works:
 - Every View as session is listed at the bottom of the Accounts page.
 - Setup: run `supabase/003_view_as.sql`, and deploy `supabase/functions/view-as` (Verify JWT **on**).
 
+### Jobs (job requests)
+**Jobs → + New job** (or **+ New job** on a property or trade profile): pick the property and trade, describe the work, set Normal/Urgent and an optional due date. It appears in the trade's app straight away, at the top of their home screen, and you get a ready-made message to text or email them.
+- The trade can **Accept** it, then **Mark complete** with a note and photos. The note also goes on the property's job notes.
+- Jobs stay open until completed. Overdue jobs are flagged. Admins can edit, cancel, reopen or delete them.
+- The job page shows any time the trade logged at that property while the job was open.
+- The old en route / on site / finished tracking is now called **Time log**.
+- Setup: run `supabase/004_job_requests.sql`.
+
 ### 5. Put the code on GitHub
-1. On **github.com**, click **New repository**. Name it `strata-base-hub` and set it to **Private**.
+1. On **github.com**, click **New repository**. Name it `stratabaseportal` and set it to **Private**.
 2. Click **uploading an existing file**, drag in everything inside this folder (keep the folders), then click **Commit changes**.
 
 ### 6. Put it online with Vercel
-1. On **vercel.com**, click **Add New → Project**, then **Import** the `strata-base-hub` repo.
+1. On **vercel.com**, click **Add New → Project**, then **Import** the `stratabaseportal` repo.
 2. Framework preset: **Other**. Leave the build settings empty and click **Deploy**.
-3. Copy the web address it gives you (e.g. `strata-base-hub.vercel.app`). You can add a custom domain later under Settings → Domains.
+3. Copy the web address it gives you (e.g. `stratabaseportal.vercel.app`). You can add a custom domain later under Settings → Domains.
 
 No environment variables are needed. The two public values live in `js/config.js`, which keeps this a plain site with no build step.
 

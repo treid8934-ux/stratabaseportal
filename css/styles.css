@@ -1,4 +1,4 @@
-/* Strata Base Trades Hub
+/* Stratabase Trades Hub
    Colours: deep green (brand), warm paper background, amber for warnings,
    red for danger. Phone-first; admin layout widens on desktop. */
 :root {
@@ -261,3 +261,17 @@ ul.plain li:first-child { border-top: 0; }
 details.cols { margin-top: 10px; }
 details.cols summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 @media (min-width: 700px) { .menu-pop { left: auto; right: 0; } }
+/* ---------- job requests ---------- */
+.wo-list { display: grid; }
+.wo-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 4px; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.wo-row:first-child { border-top: 0; }
+.wo-row:hover { background: var(--bg); }
+.wo-row.urgent { box-shadow: inset 3px 0 0 var(--danger); padding-left: 12px; }
+.wo-main b { font-size: 16px; }
+.wo-badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.card.flush { padding: 4px 16px; }
+.seg { display: inline-flex; background: #eceae3; border-radius: 10px; padding: 3px; }
+.seg button { border: 0; background: none; font: inherit; font-size: 14px; font-weight: 600; padding: 8px 14px; border-radius: 8px; cursor: pointer; color: var(--muted); min-height: 38px; }
+.seg button.on { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.done-card { border-top: 4px solid var(--ok); }
+.dl + p { margin-top: 14px; }

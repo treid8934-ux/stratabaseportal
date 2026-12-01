@@ -1,5 +1,5 @@
 -- =====================================================================
--- Strata Base Trades Hub — "View as" for main admins (run after 002)
+-- Stratabase Trades Hub — "View as" for main admins (run after 002)
 -- A main admin can switch into any account to see and act as them.
 -- Everything done while viewing as someone is recorded as
 -- "<person> (by <admin>)" so the audit trail stays honest.

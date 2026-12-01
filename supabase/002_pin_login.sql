@@ -1,5 +1,5 @@
 -- =====================================================================
--- Strata Base Trades Hub — PIN login (run after setup.sql)
+-- Stratabase Trades Hub — PIN login (run after setup.sql)
 -- Personal link → person sets a 4 or 6 digit PIN → email + PIN to log in.
 -- No emails are sent by Supabase.
 -- =====================================================================

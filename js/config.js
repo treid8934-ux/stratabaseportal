@@ -4,7 +4,7 @@
 export const SUPABASE_URL = 'https://vjrmexyspdmbkqlagviz.supabase.co';
 export const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZqcm1leHlzcGRtYmtxbGFndml6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxMjExODMsImV4cCI6MjExMTY5NzE4M30.ckWDIFUz6tP5Is0-Ip3KCYUNnfjpodc-f0sgSf0afLo';
 
-export const BUSINESS_NAME = 'Strata Base';
+export const BUSINESS_NAME = 'Stratabase';
 export const APP_NAME = 'Trades Hub';
 
 // Warn about trade insurance this many days before it expires.
