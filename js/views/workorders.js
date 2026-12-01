@@ -169,7 +169,10 @@ export async function renderWorkOrder(el, ctx, { id }) {
         ${w.status === 'completed' ? `<section class="card done-card"><h2>✅ Completed</h2>
           <p>${esc(fmtDateTime(w.completed_at))}${w.completed_by_name ? ` by ${esc(w.completed_by_name)}` : ''}</p>
           ${w.completion_note ? `<p>${multiline(w.completion_note)}</p>` : ''}
-          ${gallery(photos, urls, { label: () => '' })}</section>` : ''}
+          ${photos.some((x) => x.kind === 'before') ? `<div class="ph-label">Before</div>${gallery(photos.filter((x) => x.kind === 'before'), urls, { label: () => '' })}` : ''}
+          ${photos.some((x) => x.kind === 'after') ? `<div class="ph-label">After</div>${gallery(photos.filter((x) => x.kind === 'after'), urls, { label: () => '' })}` : ''}
+          ${!photos.length ? '<p class="muted">No photos yet.</p>' : ''}
+          ${w.completion_note_id ? '<button class="btn small" id="addPhotos">📷 Add photos</button>' : ''}</section>` : ''}
         ${w.status === 'cancelled' ? '<section class="card"><h2>Cancelled</h2><p class="muted">This job was cancelled by the office.</p></section>' : ''}
         <section class="card"><a class="btn block" href="#/p/${p.id}">Open property — key safe, map & notes</a></section>
       </div>
@@ -210,6 +213,7 @@ export async function renderWorkOrder(el, ctx, { id }) {
     btn('Edit', 'ghost', () => openNewJob(ctx, { edit: w }));
     btn('Delete', 'danger ghost', () => deleteJob(ctx, w, visits));
   }
+  el.querySelector('#addPhotos')?.addEventListener('click', () => openAddPhotos(ctx, w));
   el.querySelectorAll('[data-visit]').forEach((b) => b.onclick = () => openVisitEdit(visits.find((v) => v.id === b.dataset.visit), () => ctx.refresh()));
 
   // Log travel / on-site time against this job. Admins can run it for the trade.
@@ -266,21 +270,57 @@ function openComplete(ctx, w) {
   const m = modal({ title: `Complete: ${w.title}`, body: `
     <form id="cf">
       <label class="field"><span>What did you do?</span><textarea name="note" rows="4" placeholder="e.g. Replaced washer and tested — no more leak."></textarea></label>
-      <label class="field"><span>Photos (optional)</span><input type="file" name="photos" accept="image/*" multiple></label>
-      <p class="hint">This also goes on the property's job notes so the next person can see it.</p>
+      ${photoPickers()}
+      <p class="hint">The note and photos also go on the property's job notes so the next person can see them.</p>
       <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Mark complete</button></div>
     </form>` });
   m.el.querySelector('#cf').onsubmit = async (e) => {
     e.preventDefault(); const f = e.target; const b = f.querySelector('.primary'); busy(b, true);
     try {
       const noteId = await q(sb.rpc('work_order_action', { p_id: w.id, p_action: 'complete', p_note: f.note.value }));
-      for (const file of f.photos.files) {
-        b.textContent = 'Uploading photos…';
-        const path = await uploadPhoto('job-photos', `${w.property_id}/${noteId}`, file);
-        await q(sb.from('job_note_photos').insert({ note_id: noteId, property_id: w.property_id, kind: 'after', path }));
-      }
+      await uploadJobPhotos(w, noteId, f, b);
       m.close(); toast('Job complete — thanks!'); ctx.refresh();
     } catch (err) { busy(b, false); showError(err); }
+  };
+}
+
+// Before / after photo pickers, with a count of what's been chosen.
+function photoPickers() {
+  return `<div class="grid2 photo-pick">
+    <label class="field"><span>📷 After photos</span><input type="file" name="after" accept="image/*" multiple><small data-count="after">Show the finished work</small></label>
+    <label class="field"><span>📷 Before photos (optional)</span><input type="file" name="before" accept="image/*" multiple><small data-count="before">If you took any</small></label>
+  </div>`;
+}
+document.addEventListener('change', (e) => {
+  const inp = e.target;
+  if (!inp.closest?.('.photo-pick') || inp.type !== 'file') return;
+  const n = inp.files.length;
+  const out = inp.parentElement.querySelector('[data-count]');
+  if (out) out.textContent = n ? `${n} photo${n === 1 ? '' : 's'} chosen` : (inp.name === 'after' ? 'Show the finished work' : 'If you took any');
+});
+
+async function uploadJobPhotos(w, noteId, form, btn) {
+  const files = [...form.after.files].map((f) => ['after', f]).concat([...form.before.files].map((f) => ['before', f]));
+  let i = 0;
+  for (const [kind, file] of files) {
+    i++; btn.textContent = `Uploading photo ${i} of ${files.length}…`;
+    const path = await uploadPhoto('job-photos', `${w.property_id}/${noteId}`, file);
+    await q(sb.from('job_note_photos').insert({ note_id: noteId, property_id: w.property_id, kind, path }));
+  }
+  return files.length;
+}
+
+// Add more photos to a completed job.
+function openAddPhotos(ctx, w) {
+  const m = modal({ title: `Photos for: ${w.title}`, body: `<form id="pf">
+    ${photoPickers()}
+    <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Upload</button></div></form>` });
+  m.el.querySelector('#pf').onsubmit = async (e) => {
+    e.preventDefault(); const f = e.target; const b = f.querySelector('.primary');
+    if (!f.after.files.length && !f.before.files.length) { toast('Choose at least one photo.', 'error'); return; }
+    busy(b, true);
+    try { const n = await uploadJobPhotos(w, w.completion_note_id, f, b); m.close(); toast(`${n} photo${n === 1 ? '' : 's'} added`); ctx.refresh(); }
+    catch (err) { busy(b, false); showError(err); }
   };
 }
 

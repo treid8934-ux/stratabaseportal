@@ -72,7 +72,7 @@ How it works:
 
 ### Jobs (job requests)
 **Jobs → + New job** (or **+ New job** on a property or trade profile): pick the property and trade, describe the work, set Normal/Urgent and an optional due date. It appears in the trade's app straight away, at the top of their home screen, and you get a ready-made message to text or email them.
-- The trade can **Accept** it, then **Mark complete** with a note and photos. The note also goes on the property's job notes.
+- The trade can **Accept** it, then **Mark complete** with a note plus **after** (and optional **before**) photos. The note and photos also go on the property's job notes. Completed jobs have a **📷 Add photos** button so the trade, or an admin, can add more later (setup: `supabase/008_job_photos.sql`).
 - Jobs stay open until completed. Overdue jobs are flagged. Admins can edit, cancel, reopen or delete them.
 - The job page shows any time the trade logged at that property while the job was open.
 - The old en route / on site / finished tracking is now called **Time log**.
