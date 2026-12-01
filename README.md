@@ -87,8 +87,8 @@ In Supabase, go to **Authentication → URL Configuration** and set **Site URL**
 ### 8. First login
 Open your personal link, choose a PIN, and you're in. From there:
 1. **Trades → + Add trade.** Fill in the details and their login email, then copy their personal link and send it to them.
-2. **Properties → Import CSV** to load the property list. There's a sample row on that page.
-3. Open a property and tick the trades who should have access under **Trade access**.
+2. **Properties → Import ▾ → Download template**, fill it in, then **Import ▾ → Upload file** to load the property list.
+3. Give access either way: open a **property** and tick trades under **Trade access**, or open a **trade's profile** and tick properties under **Property access**. The profile has search, "Tick all shown" and end dates.
 4. **Team → + Add staff** to add staff or other main admins (only a main admin can do this), then send each person their link.
 
 **On the phone:** open the site in Safari, tap Share → **Add to Home Screen**. In Chrome on Android, use the menu → **Install app**.

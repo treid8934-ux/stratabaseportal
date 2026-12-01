@@ -51,7 +51,6 @@ export async function renderTradeProfile(el, ctx, { id }) {
     loginStatusMap(),
   ]);
   const now = new Date();
-  const liveAccess = access.filter((a) => a.properties).sort((a, b) => a.properties.name.localeCompare(b.properties.name));
 
   el.innerHTML = `
     <div class="page-head">
@@ -88,13 +87,7 @@ export async function renderTradeProfile(el, ctx, { id }) {
           <p>${t.admin_notes ? multiline(t.admin_notes) : '<span class="muted">Nothing yet.</span>'}</p></section>
       </div>
       <div class="col">
-        <section class="card"><h2>Property access (${liveAccess.length})</h2>
-          ${liveAccess.length ? `<ul class="plain">${liveAccess.map((a) => {
-            const exp = a.expires_at ? new Date(a.expires_at) : null;
-            return `<li><a href="#/p/${a.properties.id}">${esc(a.properties.name)}</a> <span class="muted">${esc(a.properties.suburb || '')}</span>
-              ${exp ? (exp < now ? '<span class="badge danger">Expired</span>' : `<span class="badge muted">until ${fmtDate(exp)}</span>`) : ''}</li>`;
-          }).join('')}</ul>` : '<p class="muted">No properties yet. Open a property and tick this trade to give access.</p>'}
-        </section>
+        <section class="card" id="accessCard"><h2>Property access</h2><div class="loading">Loading…</div></section>
         <section class="card"><h2>Recent jobs</h2>
           ${jobs.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Property</th><th>Date</th><th class="num">Time</th><th class="num">Est. cost</th></tr></thead><tbody>
             ${jobs.map((j) => { const f = jobFigures(j); return `<tr><td>${esc(j.properties?.name || '—')}</td><td>${fmtDate(j.en_route_at || j.on_site_at)}</td>
@@ -109,6 +102,7 @@ export async function renderTradeProfile(el, ctx, { id }) {
     </div>`;
 
   el.querySelector('#addLogin').onclick = () => addLogin(ctx, t);
+  drawTradeAccess(el.querySelector('#accessCard'), ctx, t);
   const byId = Object.fromEntries(logins.map((m) => [m.id, m]));
   el.querySelectorAll('[data-link]').forEach((b) => b.onclick = async () => { await showInviteLink(byId[b.dataset.link]); ctx.refresh(); });
   el.querySelectorAll('[data-viewas]').forEach((b) => b.onclick = async () => {
@@ -212,4 +206,83 @@ export async function renderTradeEdit(el, ctx, id) {
     try { await q(sb.from('trades').delete().eq('id', id)); toast('Trade deleted'); ctx.go('trades'); }
     catch (err) { showError(err); }
   });
+}
+
+// ---------- tick which properties this trade can get into ----------
+async function drawTradeAccess(card, ctx, trade, state = { search: '', onlyTicked: false }) {
+  const [props, access] = await Promise.all([
+    q(sb.from('properties').select('id,name,address,suburb').eq('archived', false).order('name')),
+    q(sb.from('access').select('*').eq('trade_id', trade.id)),
+  ]);
+  const by = Object.fromEntries(access.map((a) => [a.property_id, a]));
+  const now = new Date();
+  const liveCount = access.filter((a) => !a.expires_at || new Date(a.expires_at) > now).length;
+
+  card.innerHTML = `<div class="card-head"><h2>Property access (${liveCount})</h2></div>
+    <p class="hint">Tick the properties ${esc(trade.business_name)} can get into. Changes apply straight away. Add an end date for temporary access.${trade.active ? '' : ' <b>This trade is inactive, so they can’t see any of these right now.</b>'}</p>
+    <div class="toolbar wrap">
+      <input type="search" id="accSearch" placeholder="Search properties…" value="${esc(state.search)}">
+      <label class="check"><input type="checkbox" id="accOnly" ${state.onlyTicked ? 'checked' : ''}> Ticked only</label>
+    </div>
+    <div class="access-bulk"><button class="btn small ghost" id="tickShown">Tick all shown</button><button class="btn small ghost" id="untickShown">Untick all shown</button></div>
+    <div class="access-list scroll-list tall" id="accList"></div>`;
+
+  const list = card.querySelector('#accList');
+  const shown = () => {
+    const words = state.search.toLowerCase().split(/\s+/).filter(Boolean);
+    return props
+      .filter((p) => (!state.onlyTicked || by[p.id]) && words.every((w) => `${p.name} ${p.address} ${p.suburb || ''}`.toLowerCase().includes(w)))
+      .sort((a, b) => (by[b.id] ? 1 : 0) - (by[a.id] ? 1 : 0) || a.name.localeCompare(b.name));
+  };
+  const draw = () => {
+    const rows = shown();
+    if (!props.length) { list.innerHTML = '<p class="muted">No properties yet. <a href="#/properties">Add or import properties</a>.</p>'; return; }
+    list.innerHTML = rows.length ? rows.map((p) => {
+      const a = by[p.id];
+      const expired = a?.expires_at && new Date(a.expires_at) < now;
+      const d = a?.expires_at ? daysUntil(a.expires_at) : null;
+      return `<div class="access-row ${a && !expired ? 'on' : ''}">
+        <label class="check"><input type="checkbox" data-prop="${p.id}" ${a ? 'checked' : ''}>
+          <span><b>${esc(p.name)}</b> <span class="muted">${esc([p.address, p.suburb].filter(Boolean).join(', '))}</span></span></label>
+        <div class="access-exp">
+          ${a ? `<label class="small-label">Until <input type="date" data-exp="${p.id}" value="${a.expires_at ? a.expires_at.slice(0, 10) : ''}"></label>` : ''}
+          ${expired ? '<span class="badge danger">Expired</span>' : d != null && d <= 7 ? `<span class="badge warn">${d}d left</span>` : ''}
+          <a class="small-link" href="#/p/${p.id}">Open</a>
+        </div></div>`;
+    }).join('') : '<p class="muted">No matches.</p>';
+
+    list.querySelectorAll('[data-prop]').forEach((cb) => cb.onchange = async () => {
+      const pid = cb.dataset.prop;
+      try {
+        if (cb.checked) await q(sb.from('access').insert({ trade_id: trade.id, property_id: pid, granted_by: ctx.me.email }));
+        else await q(sb.from('access').delete().eq('trade_id', trade.id).eq('property_id', pid));
+        toast(cb.checked ? 'Access given' : 'Access removed');
+      } catch (err) { showError(err); }
+      drawTradeAccess(card, ctx, trade, state);
+    });
+    list.querySelectorAll('[data-exp]').forEach((inp) => inp.onchange = async () => {
+      const v = inp.value ? new Date(`${inp.value}T23:59:59`).toISOString() : null;
+      try {
+        await q(sb.from('access').update({ expires_at: v }).eq('trade_id', trade.id).eq('property_id', inp.dataset.exp));
+        toast(v ? `Access ends ${fmtDate(v)}` : 'No end date');
+      } catch (err) { showError(err); }
+      drawTradeAccess(card, ctx, trade, state);
+    });
+  };
+  card.querySelector('#accSearch').addEventListener('input', (e) => { state.search = e.target.value; draw(); });
+  card.querySelector('#accOnly').addEventListener('change', (e) => { state.onlyTicked = e.target.checked; draw(); });
+  const bulk = async (on) => {
+    const rows = shown().filter((p) => (on ? !by[p.id] : by[p.id]));
+    if (!rows.length) return;
+    if (!(await confirmBox(`${on ? 'Give' : 'Remove'} access to ${rows.length} propert${rows.length === 1 ? 'y' : 'ies'} for ${trade.business_name}?`, { yes: on ? 'Give access' : 'Remove access', danger: !on }))) return;
+    try {
+      if (on) await q(sb.from('access').insert(rows.map((p) => ({ trade_id: trade.id, property_id: p.id, granted_by: ctx.me.email }))));
+      else await q(sb.from('access').delete().eq('trade_id', trade.id).in('property_id', rows.map((p) => p.id)));
+      toast(`${on ? 'Gave' : 'Removed'} access to ${rows.length}`);
+    } catch (err) { showError(err); }
+    drawTradeAccess(card, ctx, trade, state);
+  };
+  card.querySelector('#tickShown').onclick = () => bulk(true);
+  card.querySelector('#untickShown').onclick = () => bulk(false);
+  draw();
 }

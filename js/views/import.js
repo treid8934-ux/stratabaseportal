@@ -6,17 +6,45 @@ const COLUMNS = [
   'strata_manager_name', 'strata_manager_phone', 'strata_manager_email',
   'emergency_info', 'site_rules', 'general_notes', 'history',
 ];
-const TEMPLATE = COLUMNS.join(',') + '\n' +
-  '"Harbour View","12 Beach Rd","Brighton","3186","Left of bin room door","4821","Charlie","0400 000 000","charlie@stratabase.com.au","Water shut-off in garage, bay 3","No parking in visitor bays","Bins Tuesday night",""\n';
+const EXAMPLES = [
+  ['Harbour View', '12 Beach Rd', 'Brighton', '3186', 'Left of the bin room door, behind the downpipe', '4821',
+   'Charlie', '0400 000 000', 'charlie@stratabase.com.au', 'Water shut-off in garage, bay 3. Power board in hallway cupboard.',
+   'No parking in visitor bays. Quiet hours 9pm–7am.', 'Bins out Tuesday night. Committee chair: Jane, 0411 111 111.', 'Roof leak over unit 6 fixed March 2026.'],
+  ['Elm Court', '4 Elm St', 'Hawthorn', '3122', 'Key safe on the meter box', '', '', '', '', '', '', '', ''],
+];
+const csvCell = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+const TEMPLATE = [COLUMNS, ...EXAMPLES].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+
+/** Download the CSV template (opens in Excel / Numbers / Google Sheets). */
+export function downloadTemplate() {
+  const blob = new Blob(['\uFEFF' + TEMPLATE], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'strata-base-properties-template.csv';
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+/** Pick a CSV from the Properties page, then open the import screen with it loaded. */
+export function pickImportFile(ctx) {
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = '.csv,text/csv';
+  input.onchange = async () => {
+    const f = input.files[0]; if (!f) return;
+    try { sessionStorage.setItem('sbh-import', await f.text()); sessionStorage.setItem('sbh-import-name', f.name); } catch {}
+    ctx.go('import');
+  };
+  input.click();
+}
 
 export async function renderImport(el, ctx) {
   el.innerHTML = `
     <div class="page-head"><div><a class="back" href="#/properties">← Properties</a><h1>Import properties</h1></div></div>
     <section class="card">
       <h2>1. Get your spreadsheet ready</h2>
-      <p>Save it as CSV with these column headings in the first row. Only <b>name</b> and <b>address</b> are required; leave any column blank or out.</p>
-      <pre class="code-sample">${esc(COLUMNS.join(', '))}</pre>
-      <button class="btn small" id="copyTpl">Copy a sample row</button>
+      <p>Download the template, fill in one row per property in Excel, Numbers or Google Sheets, and save it as <b>CSV</b>. Only <b>name</b> and <b>address</b> are required. Leave any other column blank. Delete the two example rows before importing.</p>
+      <button class="btn" id="dlTpl">⬇ Download template</button>
+      <details class="cols"><summary>Column headings</summary><pre class="code-sample">${esc(COLUMNS.join(', '))}</pre></details>
     </section>
     <section class="card">
       <h2>2. Choose the file (or paste it)</h2>
@@ -30,10 +58,17 @@ export async function renderImport(el, ctx) {
   const text = el.querySelector('#text'), preview = el.querySelector('#preview'), goBtn = el.querySelector('#go');
   let rows = [];
 
-  el.querySelector('#copyTpl').onclick = async () => {
-    try { await navigator.clipboard.writeText(TEMPLATE); toast('Sample copied — paste it into a spreadsheet'); }
-    catch { text.value = TEMPLATE; check(); }
-  };
+  el.querySelector('#dlTpl').onclick = downloadTemplate;
+  // A file chosen from the Properties page's Import menu.
+  try {
+    const pre = sessionStorage.getItem('sbh-import');
+    if (pre) {
+      text.value = pre;
+      toast(`Loaded ${sessionStorage.getItem('sbh-import-name') || 'your file'}`);
+      sessionStorage.removeItem('sbh-import'); sessionStorage.removeItem('sbh-import-name');
+      setTimeout(check, 0);
+    }
+  } catch {}
   el.querySelector('#file').onchange = async (e) => { const f = e.target.files[0]; if (f) { text.value = await f.text(); check(); } };
   text.addEventListener('input', check);
 

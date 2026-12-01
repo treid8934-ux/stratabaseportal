@@ -1,6 +1,7 @@
 import { sb, q } from '../supabase.js';
 import { esc, field, formValues, toast, showError, busy, codeDue, daysUntil, fmtDate, confirmBox } from '../ui.js';
 import { ACCESS_WARNING_DAYS } from '../config.js';
+import { downloadTemplate, pickImportFile } from './import.js';
 
 // ---------- list (admins: all properties; trades: only theirs) ----------
 export async function renderPropertyList(el, ctx) {
@@ -29,10 +30,15 @@ export async function renderPropertyList(el, ctx) {
     <div class="page-head">
       <h1>${ctx.isAdmin ? 'Properties' : 'My properties'}</h1>
       ${ctx.isAdmin ? `<div class="head-actions">
-        <a class="btn" href="#/import">Import CSV</a>
+        <details class="menu" id="importMenu"><summary class="btn">Import ▾</summary>
+          <div class="menu-pop">
+            <button type="button" id="mTpl">⬇ Download template</button>
+            <button type="button" id="mUpload">⬆ Upload file</button>
+            <a href="#/import">Paste or review an import</a>
+          </div></details>
         <a class="btn primary" href="#/properties/new">+ Add property</a></div>` : ''}
     </div>
-    <div class="toolbar">
+    <div class="toolbar wrap">
       <input type="search" id="search" placeholder="Search address, suburb or name…" autocomplete="off">
       ${ctx.isAdmin ? '<label class="check"><input type="checkbox" id="arch"> Show archived</label>' : ''}
     </div>
@@ -66,6 +72,14 @@ export async function renderPropertyList(el, ctx) {
     }).join('');
   };
   el.querySelector('#search').addEventListener('input', draw);
+  const menu = el.querySelector('#importMenu');
+  if (menu) {
+    el.querySelector('#mTpl').onclick = () => { menu.open = false; downloadTemplate(); };
+    el.querySelector('#mUpload').onclick = () => { menu.open = false; pickImportFile(ctx); };
+    const close = (e) => { if (!menu.contains(e.target)) menu.open = false; };
+    document.addEventListener('click', close);
+    ctx.onLeave(() => document.removeEventListener('click', close));
+  }
   el.querySelector('#arch')?.addEventListener('change', (e) => { showArchived = e.target.checked; draw(); });
   draw();
 }
