@@ -245,3 +245,7 @@ ul.plain li:first-child { border-top: 0; }
 .toast.error { background: var(--danger); }
 .login-as { background: var(--brand-soft); padding: 10px 12px; border-radius: 10px; overflow-wrap: anywhere; }
 .login-row .badge { margin-top: 4px; }
+.viewas-bar { position: sticky; top: 0; z-index: 30; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: #f5b335; color: #241a00; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; font-size: 14px; }
+.viewas-bar .btn { background: #241a00; color: #fff; border-color: #241a00; }
+.viewas-bar + .topbar { top: 52px; }

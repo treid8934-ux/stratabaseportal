@@ -63,6 +63,13 @@ How it works:
 - **Reset PIN** wipes a forgotten or leaked PIN and gives you a new link to send.
 - PINs are stored scrambled (bcrypt), so nobody, including admins, can see them.
 
+### View as (main admins only)
+**Accounts** (in the menu for main admins) lists every login. **👁 View as** switches you into that person's account so you see exactly what they see and can act for them. A yellow bar shows while you're in someone else's account; tap **Back to my account** to return without your PIN.
+- Anything you do while viewing as someone is recorded as "Pete (by Tom)" in the audit log, notes and jobs, so the history stays honest.
+- It doesn't log the person out of their own phone.
+- Every View as session is listed at the bottom of the Accounts page.
+- Setup: run `supabase/003_view_as.sql`, and deploy `supabase/functions/view-as` (Verify JWT **on**).
+
 ### 5. Put the code on GitHub
 1. On **github.com**, click **New repository**. Name it `strata-base-hub` and set it to **Private**.
 2. Click **uploading an existing file**, drag in everything inside this folder (keep the folders), then click **Commit changes**.

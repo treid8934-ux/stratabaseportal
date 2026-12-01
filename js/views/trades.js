@@ -1,5 +1,6 @@
 import { sb, q } from '../supabase.js';
 import { loginStatusMap, loginBadge, showInviteLink } from '../invites.js';
+import { startViewAs } from '../viewas.js';
 import {
   esc, multiline, field, formValues, toast, showError, busy, confirmBox, modal, insuranceBadge,
   fmtDate, fmtDur, money, jobFigures, timeAgo, daysUntil,
@@ -76,6 +77,7 @@ export async function renderTradeProfile(el, ctx, { id }) {
           ${logins.length ? logins.map((m) => `<div class="login-row">
             <div><b>${esc(m.full_name || m.email)}</b><div class="muted">${esc(m.email)}</div>${loginBadge(m, status[m.id])}</div>
             <div class="login-acts">
+              ${ctx.isOwner && m.active ? `<button class="btn small" data-viewas="${m.id}">👁 View as</button>` : ''}
               <button class="btn small" data-link="${m.id}" ${m.active ? '' : 'disabled'}>${status[m.id]?.pin_set ? 'New link' : 'Personal link'}</button>
               ${status[m.id]?.pin_set ? `<button class="btn small ghost" data-reset="${m.id}" ${m.active ? '' : 'disabled'}>Reset PIN</button>` : ''}
               <button class="btn small ghost" data-toggle="${m.id}" data-on="${m.active}">${m.active ? 'Switch off' : 'Switch on'}</button>
@@ -109,6 +111,10 @@ export async function renderTradeProfile(el, ctx, { id }) {
   el.querySelector('#addLogin').onclick = () => addLogin(ctx, t);
   const byId = Object.fromEntries(logins.map((m) => [m.id, m]));
   el.querySelectorAll('[data-link]').forEach((b) => b.onclick = async () => { await showInviteLink(byId[b.dataset.link]); ctx.refresh(); });
+  el.querySelectorAll('[data-viewas]').forEach((b) => b.onclick = async () => {
+    busy(b, true, 'Switching…');
+    try { await startViewAs(byId[b.dataset.viewas], ctx.me); } catch (err) { showError(err); busy(b, false); }
+  });
   el.querySelectorAll('[data-reset]').forEach((b) => b.onclick = async () => {
     if (!(await confirmBox('Reset this PIN? Their current PIN stops working straight away and you get a new link to send them.', { yes: 'Reset PIN', danger: true }))) return;
     await showInviteLink(byId[b.dataset.reset], { reset: true }); ctx.refresh();

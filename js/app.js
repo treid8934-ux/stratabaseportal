@@ -6,7 +6,8 @@ import { renderPropertyList, renderPropertyEdit } from './views/properties.js';
 import { renderProperty } from './views/property.js';
 import { renderImport } from './views/import.js';
 import { renderTradeList, renderTradeProfile, renderTradeEdit } from './views/trades.js';
-import { renderDashboard, renderJobs, renderAudit, renderTeam } from './views/admin.js';
+import { renderDashboard, renderJobs, renderAudit, renderTeam, renderAccounts } from './views/admin.js';
+import { viewingAs, backToMyAccount } from './viewas.js';
 
 const app = document.getElementById('app');
 let ctx = null;          // { user, me, isAdmin, isOwner, settings }
@@ -30,6 +31,7 @@ const ADMIN_ROUTES = [
   ['jobs', renderJobs, 'jobs'],
   ['audit', renderAudit, 'audit'],
   ['team', renderTeam, 'team'],
+  ['accounts', renderAccounts, 'accounts'],
 ];
 const TRADE_ROUTES = [
   ['', renderPropertyList, 'props'],
@@ -86,19 +88,26 @@ async function route() {
 
 // ---------- shell ----------
 function renderShell() {
-  const nav = ctx.isAdmin ? ADMIN_NAV : TRADE_NAV;
+  const nav = ctx.isAdmin ? [...ADMIN_NAV, ...(ctx.isOwner ? [['accounts', 'accounts', 'Accounts']] : [])] : TRADE_NAV;
+  const va = viewingAs();
   const roleLabel = { owner: 'Main admin', staff: 'Staff', trade: 'Trade' }[ctx.me.role];
   app.innerHTML = `
+    ${va ? `<div class="viewas-bar" role="status"><span>👁 You're viewing as <b>${esc(ctx.me.full_name || ctx.me.email)}</b> (${roleLabel}). Anything you do is recorded as "${esc(ctx.me.full_name || ctx.me.email)} (by ${esc(va.admin_name)})".</span>
+      <button class="btn small" id="backToMe">Back to my account</button></div>` : ''}
     <header class="topbar">
       <a class="brand" href="#/"><img src="/icons/favicon.svg" alt=""><span><b>${esc(BUSINESS_NAME)}</b> ${esc(APP_NAME)}</span></a>
       <div class="who"><span class="who-name">${esc(ctx.me.full_name || ctx.me.email)}</span><span class="badge muted">${roleLabel}</span>
-        <button class="btn ghost small" id="signOut">Sign out</button></div>
+        ${va ? '' : '<button class="btn ghost small" id="signOut">Sign out</button>'}</div>
     </header>
     <div class="layout ${ctx.isAdmin ? 'admin' : 'trade'}">
       <nav class="nav">${nav.map(([key, path, label]) => `<a href="#/${path}" data-nav="${key}">${esc(label)}</a>`).join('')}</nav>
       <main id="main"></main>
     </div>`;
-  document.getElementById('signOut').onclick = async () => { await sb.auth.signOut(); location.hash = ''; location.reload(); };
+  document.getElementById('signOut')?.addEventListener('click', async () => {
+    // "local" = only this device; their other devices stay logged in.
+    await sb.auth.signOut({ scope: 'local' }); location.hash = ''; location.reload();
+  });
+  document.getElementById('backToMe')?.addEventListener('click', (e) => { e.target.disabled = true; e.target.textContent = 'Switching…'; backToMyAccount(); });
 }
 
 function notMember(email) {
@@ -107,7 +116,10 @@ function notMember(email) {
     <p><b>${esc(email)}</b> isn't on the ${esc(BUSINESS_NAME)} list, or has been switched off.</p>
     <p>Ask the ${esc(BUSINESS_NAME)} office if you think this is a mistake.</p>
     <button class="btn" id="out">Log out</button></div></div>`;
-  document.getElementById('out').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+  document.getElementById('out').onclick = async () => {
+    if (viewingAs()) return backToMyAccount();
+    await sb.auth.signOut({ scope: 'local' }); location.reload();
+  };
 }
 
 // ---------- live updates ----------

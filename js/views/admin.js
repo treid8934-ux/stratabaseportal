@@ -1,5 +1,6 @@
 import { sb, q } from '../supabase.js';
 import { loginStatusMap, loginBadge, showInviteLink } from '../invites.js';
+import { startViewAs } from '../viewas.js';
 import {
   esc, field, toast, showError, busy, confirmBox, modal, fmtDate, fmtDateTime, fmtTime, fmtDur, money,
   jobFigures, insuranceBadge, codeDue, daysUntil, timeAgo, multiline,
@@ -96,7 +97,7 @@ export async function renderJobs(el, ctx) {
       tTravel += f.travel || 0; tSite += f.site || 0; tCost += f.cost || 0;
       return `<tr>
         <td><a href="#/p/${j.properties?.id}">${esc(j.properties?.name || '—')}</a></td>
-        ${ctx.isAdmin ? `<td>${esc(j.trades?.business_name || '—')}</td>` : ''}
+        ${ctx.isAdmin ? `<td>${esc(j.trades?.business_name || '—')}${j.acting_admin ? ` <span class="badge warn" title="Logged by an admin using View as">by ${esc(j.acting_admin)}</span>` : ''}</td>` : ''}
         <td>${fmtDate(j.en_route_at || j.on_site_at || j.created_at)}</td>
         <td>${fmtTime(j.en_route_at)}</td><td>${fmtTime(j.on_site_at)}</td><td>${j.done_at ? fmtTime(j.done_at) : `<span class="badge ok">${f.status}</span>`}</td>
         <td class="num">${fmtDur(f.travel)}</td><td class="num">${fmtDur(f.site)}</td>
@@ -176,6 +177,7 @@ export async function renderTeam(el, ctx) {
         <div><b>${esc(m.full_name || m.email)}</b> <span class="badge ${m.role === 'owner' ? 'ok' : 'muted'}">${label[m.role]}</span>
           <div class="muted">${esc(m.email)}</div>${loginBadge(m, status[m.id])}</div>
         ${ctx.isOwner && m.email !== ctx.me.email ? `<div class="login-acts">
+          ${m.active ? `<button class="btn small" data-viewas="${m.id}">👁 View as</button>` : ''}
           <button class="btn small" data-link="${m.id}" ${m.active ? '' : 'disabled'}>${status[m.id]?.pin_set ? 'New link' : 'Personal link'}</button>
           ${status[m.id]?.pin_set ? `<button class="btn small ghost" data-reset="${m.id}">Reset PIN</button>` : ''}
           <button class="btn small ghost" data-role="${m.id}" data-to="${m.role === 'owner' ? 'staff' : 'owner'}">${m.role === 'owner' ? 'Make staff' : 'Make main admin'}</button>
@@ -213,6 +215,10 @@ export async function renderTeam(el, ctx) {
     if (!(await confirmBox('Reset this PIN? Their current PIN stops working straight away and you get a new link to send them.', { yes: 'Reset PIN', danger: true }))) return;
     await showInviteLink(byId[b.dataset.reset], { reset: true }); ctx.refresh();
   });
+  el.querySelectorAll('[data-viewas]').forEach((b) => b.onclick = async () => {
+    busy(b, true, 'Switching…');
+    try { await startViewAs(byId[b.dataset.viewas], ctx.me); } catch (err) { showError(err); busy(b, false); }
+  });
   el.querySelectorAll('[data-role]').forEach((b) => b.onclick = async () => {
     try { await q(sb.from('members').update({ role: b.dataset.to }).eq('id', b.dataset.role)); toast('Role updated'); ctx.refresh(); } catch (err) { showError(err); }
   });
@@ -228,6 +234,103 @@ export async function renderTeam(el, ctx) {
     e.preventDefault();
     const months = Math.max(1, Math.round(Number(e.target.months.value) || 6));
     try { await q(sb.from('app_settings').update({ code_reminder_months: months }).eq('id', 1)); ctx.settings.code_reminder_months = months; toast('Saved'); }
+    catch (err) { showError(err); }
+  };
+}
+
+// ---------- all accounts (main admin only) ----------
+export async function renderAccounts(el, ctx) {
+  if (!ctx.isOwner) { el.innerHTML = '<div class="empty-state"><h2>Main admins only</h2></div>'; return; }
+  const [members, trades, status] = await Promise.all([
+    q(sb.from('members').select('*').order('created_at')),
+    q(sb.from('trades').select('id,business_name')),
+    loginStatusMap(),
+  ]);
+  const tradeName = Object.fromEntries(trades.map((t) => [t.id, t.business_name]));
+  const roleLabel = { owner: 'Main admin', staff: 'Staff', trade: 'Trade' };
+  const order = { owner: 0, staff: 1, trade: 2 };
+  members.sort((a, b) => order[a.role] - order[b.role] || (a.full_name || a.email).localeCompare(b.full_name || b.email));
+  const byId = Object.fromEntries(members.map((m) => [m.id, m]));
+
+  el.innerHTML = `
+    <div class="page-head"><div><h1>Accounts</h1><p class="sub">Every login — admins, staff and trades. Use 👁 View as to see and do exactly what they can.</p></div>
+      <a class="btn" href="#/team">+ Add staff</a></div>
+    <div class="toolbar wrap">
+      <input type="search" id="search" placeholder="Search name, email or business…">
+      <select id="role"><option value="">Everyone</option><option value="owner">Main admins</option><option value="staff">Staff</option><option value="trade">Trades</option></select>
+    </div>
+    <section class="card"><div id="list"></div></section>
+    <section class="card"><h2>Recent "View as" sessions</h2><div id="sessions" class="loading">Loading…</div></section>`;
+
+  const list = el.querySelector('#list');
+  const draw = () => {
+    const w = el.querySelector('#search').value.toLowerCase();
+    const r = el.querySelector('#role').value;
+    const rows = members.filter((m) => (!r || m.role === r) &&
+      [m.full_name, m.email, tradeName[m.trade_id]].join(' ').toLowerCase().includes(w));
+    list.innerHTML = rows.length ? rows.map((m) => {
+      const me = m.email === ctx.me.email;
+      return `<div class="login-row">
+        <div><b>${esc(m.full_name || m.email)}</b> <span class="badge ${m.role === 'trade' ? 'muted' : 'ok'}">${roleLabel[m.role]}</span>
+          ${m.trade_id ? `<a href="#/t/${m.trade_id}" class="muted">${esc(tradeName[m.trade_id] || '')}</a>` : ''}${me ? ' <span class="badge muted">You</span>' : ''}
+          <div class="muted">${esc(m.email)}</div>${loginBadge(m, status[m.id])}</div>
+        ${me ? '' : `<div class="login-acts">
+          ${m.active ? `<button class="btn small primary" data-viewas="${m.id}">👁 View as</button>` : ''}
+          <button class="btn small" data-link="${m.id}" ${m.active ? '' : 'disabled'}>${status[m.id]?.pin_set ? 'New link' : 'Personal link'}</button>
+          ${status[m.id]?.pin_set ? `<button class="btn small ghost" data-reset="${m.id}">Reset PIN</button>` : ''}
+          <button class="btn small ghost" data-edit="${m.id}">Edit</button>
+          <button class="btn small ghost" data-toggle="${m.id}" data-on="${m.active}">${m.active ? 'Switch off' : 'Switch on'}</button>
+        </div>`}
+      </div>`;
+    }).join('') : '<p class="muted">No matches.</p>';
+
+    list.querySelectorAll('[data-viewas]').forEach((b) => b.onclick = async () => {
+      busy(b, true, 'Switching…');
+      try { await startViewAs(byId[b.dataset.viewas], ctx.me); } catch (err) { showError(err); busy(b, false); }
+    });
+    list.querySelectorAll('[data-link]').forEach((b) => b.onclick = async () => { await showInviteLink(byId[b.dataset.link]); ctx.refresh(); });
+    list.querySelectorAll('[data-reset]').forEach((b) => b.onclick = async () => {
+      if (!(await confirmBox('Reset this PIN? Their current PIN stops working straight away and you get a new link to send them.', { yes: 'Reset PIN', danger: true }))) return;
+      await showInviteLink(byId[b.dataset.reset], { reset: true }); ctx.refresh();
+    });
+    list.querySelectorAll('[data-toggle]').forEach((b) => b.onclick = async () => {
+      const on = b.dataset.on !== 'true';
+      try { await q(sb.from('members').update({ active: on }).eq('id', b.dataset.toggle)); toast(on ? 'Switched on' : 'Switched off — they lose access now'); ctx.refresh(); }
+      catch (err) { showError(err); }
+    });
+    list.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => editAccount(ctx, byId[b.dataset.edit]));
+  };
+  el.querySelector('#search').addEventListener('input', draw);
+  el.querySelector('#role').addEventListener('change', draw);
+  draw();
+
+  // Recent view-as sessions (who looked at whose account, and when).
+  try {
+    const sessions = await q(sb.from('impersonations').select('admin_name,admin_email,target_email,started_at,ended_at').order('started_at', { ascending: false }).limit(20));
+    el.querySelector('#sessions').className = '';
+    el.querySelector('#sessions').innerHTML = sessions.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Admin</th><th>Viewed as</th><th>Started</th><th>Ended</th></tr></thead><tbody>
+      ${sessions.map((s) => `<tr><td>${esc(s.admin_name || s.admin_email)}</td><td>${esc(s.target_email)}</td><td>${fmtDateTime(s.started_at)}</td><td>${s.ended_at ? fmtDateTime(s.ended_at) : '<span class="badge ok">Open</span>'}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="muted">None yet.</p>';
+  } catch { el.querySelector('#sessions').textContent = ''; }
+}
+
+function editAccount(ctx, m) {
+  const roles = m.role === 'trade' ? null : [['staff', 'Staff'], ['owner', 'Main admin']];
+  const md = modal({ title: `Edit ${m.full_name || m.email}`, body: `<form id="ef">
+    ${field('Name', 'full_name', m.full_name || '')}
+    ${field('Email (their username)', 'email', m.email, { type: 'email', required: true, hint: 'Changing this changes what they log in with. Their PIN stays the same.' })}
+    ${roles ? field('Role', 'role', m.role, { options: roles }) : ''}
+    <div class="actions"><button type="button" class="btn danger ghost" id="delAcc">Remove login</button><button class="btn primary">Save</button></div></form>` });
+  md.el.querySelector('#ef').onsubmit = async (e) => {
+    e.preventDefault(); const f = e.target; const btn = f.querySelector('.primary'); busy(btn, true);
+    const v = { full_name: f.full_name.value.trim() || null, email: f.email.value.trim().toLowerCase() };
+    if (roles) v.role = f.role.value;
+    try { await q(sb.from('members').update(v).eq('id', m.id)); md.close(); toast('Saved'); ctx.refresh(); }
+    catch (err) { busy(btn, false); if (/duplicate key/i.test(err.message)) toast('That email is already used by another login.', 'error'); else showError(err); }
+  };
+  md.el.querySelector('#delAcc').onclick = async () => {
+    if (!(await confirmBox(`Remove ${m.full_name || m.email}'s login? They lose access straight away. (A trade business and its history stay.)`, { yes: 'Remove', danger: true }))) return;
+    try { await q(sb.from('members').delete().eq('id', m.id)); md.close(); toast('Login removed'); ctx.refresh(); }
     catch (err) { showError(err); }
   };
 }

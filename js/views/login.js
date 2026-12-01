@@ -99,7 +99,8 @@ export async function renderSetup(app, token) {
     busy(btn, true, 'Saving…');
     try {
       const email = await q(sb.rpc('set_pin', { p_token: token, p_pin: pin }));
-      await sb.auth.signOut().catch(() => {}); // in case someone else was logged in on this device
+      await sb.auth.signOut({ scope: 'local' }).catch(() => {}); // in case someone else was logged in on this device
+      localStorage.removeItem('sbh-view-as-return');
       await pinLogin(email, pin);
       location.replace('/#/');
       location.reload();
