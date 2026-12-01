@@ -9,6 +9,7 @@ import { renderTradeList, renderTradeProfile, renderTradeEdit } from './views/tr
 import { renderDashboard, renderJobs, renderAudit, renderTeam, renderAccounts } from './views/admin.js';
 import { viewingAs, backToMyAccount } from './viewas.js';
 import { renderWorkOrders, renderWorkOrder } from './views/workorders.js';
+import { renderTimesheet } from './views/timesheet.js';
 
 const app = document.getElementById('app');
 let ctx = null;          // { user, me, isAdmin, isOwner, settings }
@@ -32,6 +33,7 @@ const ADMIN_ROUTES = [
   ['jobs', renderWorkOrders, 'jobs'],
   ['w/:id', renderWorkOrder, 'jobs'],
   ['timelog', renderJobs, 'time'],
+  ['timesheet', renderTimesheet, 'sheet'],
   ['audit', renderAudit, 'audit'],
   ['team', renderTeam, 'team'],
   ['accounts', renderAccounts, 'accounts'],
@@ -46,7 +48,7 @@ const TRADE_ROUTES = [
 
 const ADMIN_NAV = [
   ['dash', '', 'Dashboard'], ['props', 'properties', 'Properties'], ['trades', 'trades', 'Trades'],
-  ['jobs', 'jobs', 'Jobs'], ['time', 'timelog', 'Time log'], ['audit', 'audit', 'Audit log'], ['team', 'team', 'Team'],
+  ['jobs', 'jobs', 'Jobs'], ['time', 'timelog', 'Trade time'], ['sheet', 'timesheet', 'My timesheet'], ['audit', 'audit', 'Audit log'], ['team', 'team', 'Team'],
 ];
 const TRADE_NAV = [['props', '', 'My properties'], ['jobs', 'jobs', 'Jobs'], ['time', 'timelog', 'Time log']];
 

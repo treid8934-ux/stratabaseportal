@@ -14,10 +14,9 @@ export async function renderProperty(el, ctx, { id }) {
     return;
   }
 
-  const [photos, notes, myJob] = await Promise.all([
+  const [photos, notes] = await Promise.all([
     q(sb.from('property_photos').select('*').eq('property_id', id).order('created_at')),
     q(sb.from('job_notes').select('*, job_note_photos(*)').eq('property_id', id).order('created_at', { ascending: false }).limit(50)),
-    ctx.isAdmin ? null : q(sb.from('jobs').select('*').eq('property_id', id).eq('trade_id', ctx.me.trade_id).is('done_at', null).order('created_at', { ascending: false }).limit(1).maybeSingle()),
   ]);
   const notePhotos = notes.flatMap((n) => n.job_note_photos || []);
   const [pUrls, nUrls] = await Promise.all([
@@ -156,7 +155,13 @@ export async function renderProperty(el, ctx, { id }) {
   ctx.onLeave(() => window.removeEventListener('hub:live', onWo));
 
   // --- trade: en route / on site / done ---
-  if (!ctx.isAdmin) drawJobCard(el.querySelector('#jobCard'), ctx, id, myJob);
+  if (!ctx.isAdmin) {
+    visitCard(el.querySelector('#jobCard'), ctx, {
+      propertyId: id,
+      intro: 'Visit not linked to a job?',
+      onFinished: () => { toast('Visit logged — thanks! Add a note about what you did.'); openNoteForm(ctx, id); },
+    });
+  }
 
   // --- admin: access + jobs ---
   if (ctx.isAdmin) {
@@ -211,29 +216,51 @@ function openNoteForm(ctx, propertyId) {
   };
 }
 
-function drawJobCard(card, ctx, propertyId, job) {
+/**
+ * The Heading there → On site → Finished tracker. Used on property pages
+ * (general visits) and on each job (visits logged against that job).
+ * onFinished(visit) runs after "Finished".
+ */
+export async function visitCard(card, ctx, { propertyId = null, workOrderId = null, intro = '', onFinished = null }) {
+  if (!card) return;
+  let query = sb.from('jobs').select('*').eq('trade_id', ctx.me.trade_id).is('done_at', null).order('created_at', { ascending: false }).limit(1);
+  query = workOrderId ? query.eq('work_order_id', workOrderId) : query.eq('property_id', propertyId).is('work_order_id', null);
+  let visit = null;
+  try { visit = await q(query.maybeSingle()); } catch {}
+  let tick = null;
+  const draw = () => {
+    clearInterval(tick);
+    let html;
+    if (!visit) {
+      html = `<div class="job-state"><b>${intro || 'Starting work here?'}</b><span class="muted">Tap when you head off, when you arrive and when you finish.</span></div>
+        <div class="job-btns"><button class="btn" data-s="en_route">🚐 Heading there</button><button class="btn primary" data-s="on_site">📍 I'm on site</button></div>`;
+    } else if (!visit.on_site_at) {
+      html = `<div class="job-state"><b>🚐 On the way</b><span class="muted">Left at ${fmtTime(visit.en_route_at)} · <span data-el></span></span></div>
+        <div class="job-btns"><button class="btn primary" data-s="on_site">📍 I've arrived</button><button class="btn ghost small" data-s="cancel">Cancel</button></div>`;
+    } else {
+      html = `<div class="job-state"><b class="live-dot">On site</b><span class="muted">Arrived ${fmtTime(visit.on_site_at)}${visit.en_route_at ? ` · travel ${fmtDur(new Date(visit.on_site_at) - new Date(visit.en_route_at))}` : ''} · <span data-el></span> on site</span></div>
+        <div class="job-btns"><button class="btn primary" data-s="done">✅ Finished</button></div>`;
+    }
+    card.innerHTML = html;
+    const el = card.querySelector('[data-el]');
+    if (el) {
+      const from = new Date(visit.on_site_at || visit.en_route_at);
+      const upd = () => { el.textContent = fmtDur(Date.now() - from); };
+      upd(); tick = setInterval(upd, 30000);
+    }
+    card.querySelectorAll('[data-s]').forEach((b) => { b.onclick = step(b.dataset.s); });
+  };
   const step = (s) => async (e) => {
     const btn = e.currentTarget; busy(btn, true, '…');
     try {
-      const j = await q(sb.rpc('job_step', { p_property: propertyId, p_step: s }));
-      if (s === 'done') toast('Job finished — thanks! Add a note about what you did.');
-      drawJobCard(card, ctx, propertyId, s === 'done' || s === 'cancel' ? null : j);
-      if (s === 'done') openNoteForm(ctx, propertyId);
+      const v = await q(sb.rpc('job_step', { p_property: propertyId, p_step: s, p_work_order: workOrderId }));
+      visit = s === 'done' || s === 'cancel' ? null : v;
+      draw();
+      if (s === 'done' && onFinished) onFinished(v);
     } catch (err) { busy(btn, false); showError(err); }
   };
-  let html;
-  if (!job) {
-    html = `<div class="job-state"><b>Starting a job here?</b><span class="muted">Tap when you head off, when you arrive and when you finish.</span></div>
-      <div class="job-btns"><button class="btn" data-s="en_route">🚐 Heading there</button><button class="btn primary" data-s="on_site">📍 I'm on site</button></div>`;
-  } else if (!job.on_site_at) {
-    html = `<div class="job-state"><b>En route</b><span class="muted">Left at ${fmtTime(job.en_route_at)}</span></div>
-      <div class="job-btns"><button class="btn primary" data-s="on_site">📍 I've arrived</button><button class="btn ghost small" data-s="cancel">Cancel</button></div>`;
-  } else {
-    html = `<div class="job-state"><b class="live-dot">On site</b><span class="muted">Arrived ${fmtTime(job.on_site_at)}${job.en_route_at ? ` · travel ${fmtDur(new Date(job.on_site_at) - new Date(job.en_route_at))}` : ''}</span></div>
-      <div class="job-btns"><button class="btn primary" data-s="done">✅ Finished</button></div>`;
-  }
-  card.innerHTML = html;
-  card.querySelectorAll('[data-s]').forEach((b) => { b.onclick = step(b.dataset.s); });
+  ctx.onLeave(() => clearInterval(tick));
+  draw();
 }
 
 async function drawAccess(card, ctx, propertyId) {

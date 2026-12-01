@@ -76,30 +76,30 @@ export async function renderJobs(el, ctx) {
   const trades = ctx.isAdmin ? await q(sb.from('trades').select('id,business_name').order('business_name')) : [];
 
   el.innerHTML = `
-    <div class="page-head"><div><h1>${ctx.isAdmin ? 'Time log' : 'My time log'}</h1><p class="sub">Logged with the Heading there / I'm on site / Finished buttons on each property.</p></div></div>
+    <div class="page-head"><div><h1>${ctx.isAdmin ? 'Trade time log' : 'My time log'}</h1><p class="sub">Logged with the Heading there / I'm on site / Finished buttons on each property.</p></div></div>
     <div class="toolbar wrap">
       <label class="small-label">From <input type="date" id="from" value="${state.from}"></label>
       <label class="small-label">To <input type="date" id="to"></label>
       ${ctx.isAdmin ? `<select id="trade"><option value="">All trades</option>${trades.map((t) => `<option value="${t.id}">${esc(t.business_name)}</option>`).join('')}</select>` : ''}
-      <input type="search" id="search" placeholder="Property…">
+      <input type="search" id="search" placeholder="Property or job…">
     </div>
     <div id="out"><div class="loading">Loading…</div></div>`;
   const out = el.querySelector('#out');
 
   const draw = async () => {
-    let query = sb.from('jobs').select('*, trades(business_name), properties(id,name,suburb)').order('created_at', { ascending: false }).limit(500);
+    let query = sb.from('jobs').select('*, trades(business_name), properties(id,name,suburb), work_orders(id,title)').order('created_at', { ascending: false }).limit(500);
     if (state.from) query = query.gte('created_at', new Date(state.from + 'T00:00:00').toISOString());
     if (state.to) query = query.lte('created_at', new Date(state.to + 'T23:59:59').toISOString());
     if (state.trade) query = query.eq('trade_id', state.trade);
     let jobs = await q(query);
     const w = state.search.toLowerCase();
-    if (w) jobs = jobs.filter((j) => `${j.properties?.name} ${j.properties?.suburb}`.toLowerCase().includes(w));
+    if (w) jobs = jobs.filter((j) => `${j.properties?.name} ${j.properties?.suburb} ${j.work_orders?.title || ''}`.toLowerCase().includes(w));
     let tTravel = 0, tSite = 0, tCost = 0;
     const rows = jobs.map((j) => {
       const f = jobFigures(j);
       tTravel += f.travel || 0; tSite += f.site || 0; tCost += f.cost || 0;
       return `<tr>
-        <td><a href="#/p/${j.properties?.id}">${esc(j.properties?.name || '—')}</a></td>
+        <td><a href="#/p/${j.properties?.id}">${esc(j.properties?.name || '—')}</a>${j.work_orders ? `<div><a class="small-link" href="#/w/${j.work_orders.id}">Job: ${esc(j.work_orders.title)}</a></div>` : ''}</td>
         ${ctx.isAdmin ? `<td>${esc(j.trades?.business_name || '—')}${j.acting_admin ? ` <span class="badge warn" title="Logged by an admin using View as">by ${esc(j.acting_admin)}</span>` : ''}</td>` : ''}
         <td>${fmtDate(j.en_route_at || j.on_site_at || j.created_at)}</td>
         <td>${fmtTime(j.en_route_at)}</td><td>${fmtTime(j.on_site_at)}</td><td>${j.done_at ? fmtTime(j.done_at) : `<span class="badge ok">${f.status}</span>`}</td>

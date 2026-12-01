@@ -6,6 +6,7 @@ import {
   fmtDate, fmtDateTime, fmtDur, timeAgo, daysUntil, jobFigures, fullAddress,
 } from '../ui.js';
 import { BUSINESS_NAME, APP_NAME } from '../config.js';
+import { visitCard } from './property.js';
 
 const STATUS = { open: ['New', 'warn'], accepted: ['Accepted', 'ok'], completed: ['Completed', 'muted'], cancelled: ['Cancelled', 'muted'] };
 const isOpen = (w) => w.status === 'open' || w.status === 'accepted';
@@ -115,15 +116,19 @@ export async function renderWorkOrder(el, ctx, { id }) {
       urls = await signedUrls('job-photos', photos.map((p) => p.path));
     } catch {}
   }
-  // Time this trade logged at this property while the job was open.
-  let timeHtml = '';
+  // Time logged against this job (each visit: travel + on site).
+  let timeHtml = '<p class="muted">No time logged against this job yet.</p>';
   try {
-    const visits = await q(sb.from('jobs').select('*').eq('property_id', w.property_id).eq('trade_id', w.trade_id)
-      .gte('created_at', w.created_at).lte('created_at', w.completed_at || new Date().toISOString()));
+    const visits = await q(sb.from('jobs').select('*').eq('work_order_id', w.id).order('created_at'));
     if (visits.length) {
-      let t = 0, s = 0, c = 0;
-      visits.forEach((v) => { const f = jobFigures(v); t += f.travel || 0; s += f.site || 0; c += f.cost || 0; });
-      timeHtml = `<p><b>Time logged:</b> ${visits.length} visit${visits.length === 1 ? '' : 's'} · travel ${fmtDur(t)} · on site ${fmtDur(s)}${ctx.isAdmin && c ? ` · est. ${c.toLocaleString('en-AU', { style: 'currency', currency: 'AUD' })}` : ''}</p>`;
+      let t = 0, st = 0, c = 0;
+      const rows = visits.map((v) => {
+        const f = jobFigures(v); t += f.travel || 0; st += f.site || 0; c += f.cost || 0;
+        return `<tr><td>${esc(fmtDate(v.en_route_at || v.on_site_at))}</td><td class="num">${fmtDur(f.travel)}</td><td class="num">${f.status === 'Done' ? fmtDur(f.site) : `<span class="badge ok">${f.status}</span>`}</td>${ctx.isAdmin ? `<td class="num">${aud(f.cost)}</td>` : ''}</tr>`;
+      });
+      timeHtml = `<div class="table-wrap"><table class="tbl"><thead><tr><th>Visit</th><th class="num">Travel</th><th class="num">On site</th>${ctx.isAdmin ? '<th class="num">Est. cost</th>' : ''}</tr></thead>
+        <tbody>${rows.join('')}</tbody>
+        <tfoot><tr><th>Total (${visits.length})</th><th class="num">${fmtDur(t)}</th><th class="num">${fmtDur(st)}</th>${ctx.isAdmin ? `<th class="num">${aud(c)}</th>` : ''}</tr></tfoot></table></div>`;
     }
   } catch {}
 
@@ -132,6 +137,7 @@ export async function renderWorkOrder(el, ctx, { id }) {
     <div class="page-head"><div><a class="back" href="#/jobs">← Jobs</a><h1>${esc(w.title)}</h1>
       <p class="sub">${statusBadges(w)}</p></div>
       <div class="head-actions" id="acts"></div></div>
+    ${!ctx.isAdmin && isOpen(w) ? '<section class="card job-card" id="visitCard"></section>' : ''}
     <div class="prop-grid">
       <div class="col">
         <section class="card">
@@ -145,8 +151,8 @@ export async function renderWorkOrder(el, ctx, { id }) {
             <dt>Sent</dt><dd>${esc(fmtDateTime(w.created_at))}${w.created_by_name ? ` by ${esc(w.created_by_name)}` : ''}</dd>
             ${w.accepted_at ? `<dt>Accepted</dt><dd>${esc(fmtDateTime(w.accepted_at))}</dd>` : ''}
           </dl>
-          ${timeHtml}
         </section>
+        <section class="card"><h2>Time on this job</h2>${timeHtml}</section>
       </div>
       <div class="col">
         ${w.status === 'completed' ? `<section class="card done-card"><h2>✅ Completed</h2>
@@ -177,10 +183,25 @@ export async function renderWorkOrder(el, ctx, { id }) {
       try { await q(sb.from('work_orders').delete().eq('id', id)); toast('Job deleted'); ctx.go('jobs'); } catch (e) { showError(e); }
     });
   }
+  // Trade: log travel / on-site time against this job.
+  if (!ctx.isAdmin && isOpen(w)) {
+    visitCard(el.querySelector('#visitCard'), ctx, {
+      workOrderId: w.id,
+      intro: 'Working on this job?',
+      onFinished: () => {
+        const m = modal({ title: 'Visit finished', body: `<p>Is <b>${esc(w.title)}</b> all done, or do you need to come back?</p>
+          <div class="actions"><button class="btn" data-back>Coming back later</button><button class="btn primary" data-done>✅ Job complete</button></div>` });
+        m.el.querySelector('[data-back]').onclick = () => { m.close(); toast('Visit logged. The job stays open.'); ctx.refresh(); };
+        m.el.querySelector('[data-done]').onclick = () => { m.close(); openComplete(ctx, w); };
+      },
+    });
+  }
   const onLive = (e) => { if (e.detail === 'workorders') ctx.refresh(); };
   window.addEventListener('hub:live', onLive);
   ctx.onLeave(() => window.removeEventListener('hub:live', onLive));
 }
+
+const aud = (n) => (n == null ? '—' : Number(n).toLocaleString('en-AU', { style: 'currency', currency: 'AUD' }));
 
 // ---------- mark complete (note + after photos) ----------
 function openComplete(ctx, w) {

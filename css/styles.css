@@ -275,3 +275,33 @@ details.cols summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 .seg button.on { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .done-card { border-top: 4px solid var(--ok); }
 .dl + p { margin-top: 14px; }
+/* ---------- staff timesheet ---------- */
+.timer-card h2 { margin-bottom: 12px; }
+.timer-run { text-align: center; padding: 6px 0 14px; }
+.timer-what { font-size: 19px; font-weight: 650; margin-top: 10px; }
+.timer-clock { font-size: clamp(44px, 12vw, 64px); font-weight: 300; font-variant-numeric: tabular-nums; letter-spacing: -1px; margin: 6px 0 2px; }
+.timer-run.paused .timer-clock { color: var(--warn); }
+.timer-card .job-btns { justify-content: center; }
+.pick-list { display: grid; margin: 8px 0; }
+.pick-row { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); padding: 11px 4px; font: inherit; cursor: pointer; color: var(--ink); }
+.pick-row:first-child { border-top: 0; }
+.pick-row:hover { background: var(--bg); }
+.pick-row .muted { grid-column: 1; font-size: 14px; }
+.pick-row .go { grid-row: 1 / span 2; grid-column: 2; align-self: center; color: var(--brand-2); font-weight: 600; font-size: 14px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+.chip { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 14px; cursor: pointer; min-height: 38px; }
+.chip:hover { border-color: var(--brand-2); }
+.other-row { display: flex; gap: 8px; margin-top: 10px; }
+.datebar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.datebar .icon-btn { font-size: 24px; color: var(--brand-2); }
+.datebar .icon-btn:disabled { opacity: .3; }
+.totals li { justify-content: space-between; }
+.entries { display: grid; gap: 0; }
+.entry { text-align: left; background: none; border: 0; border-top: 1px solid var(--line); padding: 11px 2px; font: inherit; color: var(--ink); cursor: pointer; }
+.entry:first-child { border-top: 0; }
+.entry:hover { background: var(--bg); }
+.entry-top { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.small { font-size: 14px; }
+.actions.left { justify-content: flex-start; }
+tfoot th { text-align: left; padding: 8px 10px; border-top: 2px solid var(--line); }
+tfoot th.num { text-align: right; }
