@@ -85,6 +85,10 @@ Each open job has its own **Heading there → I'm on site → Finished** buttons
 Search a property, or type another task such as "Admin", and tap **Start**. If the property has open jobs, it asks which one the time is for. You can **Pause** or **Resume**, then **Stop** and write what you did. The timer survives closing the app or switching devices. Each day shows total hours, time per property or task, and every entry, each with **Edit** and **Delete** buttons. You can also add time by hand, **Copy day summary**, or **Download week (CSV)**. Main admins can switch **Viewing** to see anyone's timesheet.
 - Setup: run `supabase/005_job_time_and_timesheets.sql`, then `supabase/006_admin_job_timer.sql`.
 
+### Audit log
+Records key safe code reveals and changes, jobs (created, edited, accepted, completed, cancelled, reopened, deleted), every step when an admin runs a trade's timer, admin edits or deletions of visit times, and View as sessions. Filter by type, trade or property. Deleting a job that has time logged asks whether to delete that time too, or keep it as visits without a job.
+- Setup: run `supabase/007_job_audit.sql`.
+
 ### 5. Put the code on GitHub
 1. On **github.com**, click **New repository**. Name it `stratabaseportal` and set it to **Private**.
 2. Click **uploading an existing file**, drag in everything inside this folder (keep the folders), then click **Commit changes**.

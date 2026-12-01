@@ -208,10 +208,7 @@ export async function renderWorkOrder(el, ctx, { id }) {
     });
     if (isOpen(w)) btn('Message trade', '', () => showJobMessage(w));
     btn('Edit', 'ghost', () => openNewJob(ctx, { edit: w }));
-    btn('Delete', 'danger ghost', async () => {
-      if (!(await confirmBox('Delete this job completely? Its completion note stays on the property.', { yes: 'Delete', danger: true }))) return;
-      try { await q(sb.from('work_orders').delete().eq('id', id)); toast('Job deleted'); ctx.go('jobs'); } catch (e) { showError(e); }
-    });
+    btn('Delete', 'danger ghost', () => deleteJob(ctx, w, visits));
   }
   el.querySelectorAll('[data-visit]').forEach((b) => b.onclick = () => openVisitEdit(visits.find((v) => v.id === b.dataset.visit), () => ctx.refresh()));
 
@@ -231,6 +228,35 @@ export async function renderWorkOrder(el, ctx, { id }) {
   const onLive = (e) => { if (e.detail === 'workorders') ctx.refresh(); };
   window.addEventListener('hub:live', onLive);
   ctx.onLeave(() => window.removeEventListener('hub:live', onLive));
+}
+
+// Delete a job. If time was logged against it, ask whether to delete that too.
+async function deleteJob(ctx, w, visits) {
+  const run = async (withTime) => {
+    try {
+      const n = await q(sb.rpc('delete_work_order', { p_id: w.id, p_delete_time: withTime }));
+      toast(withTime && n ? `Job and ${n} visit${n === 1 ? '' : 's'} deleted` : 'Job deleted');
+      ctx.go('jobs');
+    } catch (e) { showError(e); }
+  };
+  if (!visits.length) {
+    if (await confirmBox(`Delete "${w.title}"? Its completion note stays on the property's notes.`, { yes: 'Delete job', danger: true })) run(false);
+    return;
+  }
+  let travel = 0, site = 0;
+  visits.forEach((v) => { const f = jobFigures(v); travel += f.travel || 0; site += f.site || 0; });
+  const m = modal({ title: 'Delete job', body: `
+    <p>Delete <b>${esc(w.title)}</b>${w.status === 'completed' ? ' (completed)' : ''}?</p>
+    <p>There ${visits.length === 1 ? 'is <b>1 visit</b>' : `are <b>${visits.length} visits</b>`} of time logged against it
+      (travel ${fmtDur(travel)}, on site ${fmtDur(site)}). Do you want to delete that time as well?</p>
+    <p class="hint">If you keep it, the time stays in the time log as visits to the property without a job. Either way, the audit log records the deletion.</p>
+    <div class="actions">
+      <button class="btn ghost" data-close>Cancel</button>
+      <button class="btn" data-keep>Delete job, keep the time</button>
+      <button class="btn danger" data-both>Delete job and its time</button>
+    </div>` });
+  m.el.querySelector('[data-keep]').onclick = () => { m.close(); run(false); };
+  m.el.querySelector('[data-both]').onclick = () => { m.close(); run(true); };
 }
 
 const aud = (n) => (n == null ? '—' : Number(n).toLocaleString('en-AU', { style: 'currency', currency: 'AUD' }));

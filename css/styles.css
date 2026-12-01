@@ -311,3 +311,4 @@ tfoot th.num { text-align: right; }
 .menu-pop button:disabled { color: var(--muted); cursor: default; background: none; }
 .toolbar-inline { display: contents; }
 .toolbar-inline[hidden] { display: none; }
+.nowrap { white-space: nowrap; }

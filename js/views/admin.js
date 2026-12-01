@@ -138,11 +138,11 @@ export async function renderAudit(el) {
     q(sb.from('trades').select('id,business_name').order('business_name')),
   ]);
   el.innerHTML = `
-    <div class="page-head"><h1>Audit log</h1></div>
-    <p class="hint">Every time anyone reveals or changes a key safe code.</p>
+    <div class="page-head"><div><h1>Audit log</h1><p class="sub">Key safe codes revealed or changed, jobs created, edited, completed or deleted, timers run for trades, visit times changed, and View as sessions.</p></div></div>
     <div class="toolbar wrap">
+      <select id="kind"><option value="">Everything</option><option value="code">Key safe codes</option><option value="job">Jobs</option><option value="time">Timers &amp; visit times</option><option value="viewas">View as</option></select>
       <select id="prop"><option value="">All properties</option>${props.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
-      <select id="trade"><option value="">Everyone</option><option value="staff">Staff only</option>${trades.map((t) => `<option value="${t.id}">${esc(t.business_name)}</option>`).join('')}</select>
+      <select id="trade"><option value="">All trades</option><option value="staff">No trade involved</option>${trades.map((t) => `<option value="${t.id}">${esc(t.business_name)}</option>`).join('')}</select>
     </div>
     <div id="out"><div class="loading">Loading…</div></div>`;
   const out = el.querySelector('#out');
@@ -151,15 +151,21 @@ export async function renderAudit(el) {
     const pv = el.querySelector('#prop').value, tv = el.querySelector('#trade').value;
     if (pv) query = query.eq('property_id', pv);
     if (tv === 'staff') query = query.is('trade_id', null); else if (tv) query = query.eq('trade_id', tv);
+    const kind = el.querySelector('#kind').value;
+    if (kind === 'code') query = query.ilike('action', '%key safe code%');
+    if (kind === 'job') query = query.ilike('action', '%job%').not('action', 'ilike', '%timer%').not('action', 'ilike', '%visit%').not('action', 'ilike', '%on site%');
+    if (kind === 'time') query = query.or('action.ilike.%timer%,action.ilike.%visit%,action.ilike.%on site%');
+    if (kind === 'viewas') query = query.ilike('action', '%viewing as%');
     const rows = await q(query);
-    out.innerHTML = rows.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>When</th><th>Who</th><th>Business</th><th>Property</th><th>What</th></tr></thead><tbody>
-      ${rows.map((r) => `<tr><td>${fmtDateTime(r.created_at)}</td><td>${esc(r.member_name || r.member_email)}</td><td>${esc(r.trades?.business_name || 'Staff')}</td>
-        <td>${r.properties ? `<a href="#/p/${r.properties.id}">${esc(r.properties.name)}</a>` : '—'}</td><td>${esc(r.action)}</td></tr>`).join('')}
+    out.innerHTML = rows.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Trade</th><th>Property</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td class="nowrap">${fmtDateTime(r.created_at)}</td><td>${esc(r.member_name || r.member_email)}</td><td>${esc(r.action)}</td><td>${esc(r.trades?.business_name || '—')}</td>
+        <td>${r.properties ? `<a href="#/p/${r.properties.id}">${esc(r.properties.name)}</a>` : '—'}</td></tr>`).join('')}
       </tbody></table></div>${rows.length === 500 ? '<p class="muted">Showing the latest 500. Filter to see older entries.</p>' : ''}`
       : '<div class="empty-state small">Nothing logged yet.</div>';
   };
   el.querySelector('#prop').onchange = () => draw().catch(showError);
   el.querySelector('#trade').onchange = () => draw().catch(showError);
+  el.querySelector('#kind').onchange = () => draw().catch(showError);
   await draw();
 }
 
