@@ -1,0 +1,227 @@
+import { sb, q, sendLoginEmail } from '../supabase.js';
+import {
+  esc, field, toast, showError, busy, confirmBox, modal, fmtDate, fmtDateTime, fmtTime, fmtDur, money,
+  jobFigures, insuranceBadge, codeDue, daysUntil, timeAgo, multiline,
+} from '../ui.js';
+import { INSURANCE_WARNING_DAYS, ACCESS_WARNING_DAYS } from '../config.js';
+
+// ---------- dashboard ----------
+export async function renderDashboard(el, ctx) {
+  const draw = async () => {
+    const [open, trades, props, access, notes] = await Promise.all([
+      q(sb.from('jobs').select('*, trades(business_name), properties(id,name,suburb)').is('done_at', null).order('created_at', { ascending: false })),
+      q(sb.from('trades').select('id,business_name,insurance_expiry,active').eq('active', true)),
+      q(sb.from('properties').select('id,name,suburb,code_changed_at').eq('archived', false)),
+      q(sb.from('access').select('expires_at, trades(business_name), properties(id,name)').not('expires_at', 'is', null)),
+      q(sb.from('job_notes').select('id,body,author_name,created_at,property_id,properties(name)').order('created_at', { ascending: false }).limit(6)),
+    ]);
+    const onSite = open.filter((j) => j.on_site_at), enRoute = open.filter((j) => !j.on_site_at);
+    const insurance = trades.filter((t) => !t.insurance_expiry || daysUntil(t.insurance_expiry) <= INSURANCE_WARNING_DAYS)
+      .sort((a, b) => (a.insurance_expiry || '').localeCompare(b.insurance_expiry || ''));
+    const codes = props.filter((p) => codeDue(p.code_changed_at, ctx.settings.code_reminder_months));
+    const ending = access.filter((a) => { const d = daysUntil(a.expires_at); return d >= 0 && d <= ACCESS_WARNING_DAYS; });
+
+    const jobLine = (j) => `<li><a href="#/p/${j.properties?.id}"><b>${esc(j.trades?.business_name || '—')}</b> at ${esc(j.properties?.name || '—')}</a>
+      <span class="muted">${j.on_site_at ? `since ${fmtTime(j.on_site_at)} (${fmtDur(Date.now() - new Date(j.on_site_at))})` : `left ${fmtTime(j.en_route_at)}`}</span></li>`;
+
+    el.innerHTML = `
+      <div class="page-head"><h1>Dashboard</h1></div>
+      <div class="stats">
+        <div class="stat"><b>${onSite.length}</b><span>On site now</span></div>
+        <div class="stat"><b>${enRoute.length}</b><span>En route</span></div>
+        <div class="stat ${insurance.length ? 'warn' : ''}"><b>${insurance.length}</b><span>Insurance to check</span></div>
+        <div class="stat ${codes.length ? 'warn' : ''}"><b>${codes.length}</b><span>Codes due for change</span></div>
+      </div>
+      <div class="prop-grid">
+        <div class="col">
+          <section class="card"><h2><span class="live-dot"></span>On site now</h2>
+            ${onSite.length ? `<ul class="plain">${onSite.map(jobLine).join('')}</ul>` : '<p class="muted">Nobody on site right now.</p>'}
+            ${enRoute.length ? `<h3>En route</h3><ul class="plain">${enRoute.map(jobLine).join('')}</ul>` : ''}
+          </section>
+          <section class="card"><h2>Insurance</h2>
+            ${insurance.length ? `<ul class="plain">${insurance.map((t) => `<li><a href="#/t/${t.id}">${esc(t.business_name)}</a> ${insuranceBadge(t.insurance_expiry, INSURANCE_WARNING_DAYS)}</li>`).join('')}</ul>`
+              : '<p class="muted">All active trades are insured for the next ' + INSURANCE_WARNING_DAYS + ' days.</p>'}
+          </section>
+          ${ending.length ? `<section class="card"><h2>Access ending soon</h2><ul class="plain">${ending.map((a) => `<li><a href="#/p/${a.properties?.id}">${esc(a.properties?.name || '')}</a> — ${esc(a.trades?.business_name || '')} <span class="badge warn">ends ${fmtDate(a.expires_at)}</span></li>`).join('')}</ul></section>` : ''}
+        </div>
+        <div class="col">
+          <section class="card"><h2>Key safe codes due for change</h2>
+            <p class="hint">Not changed in ${ctx.settings.code_reminder_months} months. <a href="#/team">Change this</a>.</p>
+            ${codes.length ? `<ul class="plain scroll-list">${codes.map((p) => `<li><a href="#/p/${p.id}">${esc(p.name)}</a> <span class="muted">${p.code_changed_at ? 'last ' + fmtDate(p.code_changed_at) : 'never changed'}</span></li>`).join('')}</ul>`
+              : '<p class="muted">All codes are up to date.</p>'}
+          </section>
+          <section class="card"><h2>Latest notes</h2>
+            ${notes.length ? notes.map((n) => `<article class="note small"><header><a href="#/p/${n.property_id}">${esc(n.properties?.name || '')}</a><span class="muted">${esc(n.author_name || '')} · ${timeAgo(n.created_at)}</span></header><p>${multiline(n.body.length > 220 ? n.body.slice(0, 220) + '…' : n.body)}</p></article>`).join('')
+              : '<p class="muted">No notes yet.</p>'}
+          </section>
+        </div>
+      </div>`;
+  };
+  await draw();
+  const onLive = (e) => { if (e.detail === 'jobs' || e.detail === 'notes') draw().catch(() => {}); };
+  window.addEventListener('hub:live', onLive);
+  const tick = setInterval(() => draw().catch(() => {}), 60000);
+  ctx.onLeave(() => { window.removeEventListener('hub:live', onLive); clearInterval(tick); });
+}
+
+// ---------- jobs (admins: everyone; trades: their own) ----------
+export async function renderJobs(el, ctx) {
+  const month = new Date(); month.setDate(1);
+  const state = { from: month.toISOString().slice(0, 10), to: '', trade: '', search: '' };
+  const trades = ctx.isAdmin ? await q(sb.from('trades').select('id,business_name').order('business_name')) : [];
+
+  el.innerHTML = `
+    <div class="page-head"><h1>${ctx.isAdmin ? 'Jobs' : 'My jobs'}</h1></div>
+    <div class="toolbar wrap">
+      <label class="small-label">From <input type="date" id="from" value="${state.from}"></label>
+      <label class="small-label">To <input type="date" id="to"></label>
+      ${ctx.isAdmin ? `<select id="trade"><option value="">All trades</option>${trades.map((t) => `<option value="${t.id}">${esc(t.business_name)}</option>`).join('')}</select>` : ''}
+      <input type="search" id="search" placeholder="Property…">
+    </div>
+    <div id="out"><div class="loading">Loading…</div></div>`;
+  const out = el.querySelector('#out');
+
+  const draw = async () => {
+    let query = sb.from('jobs').select('*, trades(business_name), properties(id,name,suburb)').order('created_at', { ascending: false }).limit(500);
+    if (state.from) query = query.gte('created_at', new Date(state.from + 'T00:00:00').toISOString());
+    if (state.to) query = query.lte('created_at', new Date(state.to + 'T23:59:59').toISOString());
+    if (state.trade) query = query.eq('trade_id', state.trade);
+    let jobs = await q(query);
+    const w = state.search.toLowerCase();
+    if (w) jobs = jobs.filter((j) => `${j.properties?.name} ${j.properties?.suburb}`.toLowerCase().includes(w));
+    let tTravel = 0, tSite = 0, tCost = 0;
+    const rows = jobs.map((j) => {
+      const f = jobFigures(j);
+      tTravel += f.travel || 0; tSite += f.site || 0; tCost += f.cost || 0;
+      return `<tr>
+        <td><a href="#/p/${j.properties?.id}">${esc(j.properties?.name || '—')}</a></td>
+        ${ctx.isAdmin ? `<td>${esc(j.trades?.business_name || '—')}</td>` : ''}
+        <td>${fmtDate(j.en_route_at || j.on_site_at || j.created_at)}</td>
+        <td>${fmtTime(j.en_route_at)}</td><td>${fmtTime(j.on_site_at)}</td><td>${j.done_at ? fmtTime(j.done_at) : `<span class="badge ok">${f.status}</span>`}</td>
+        <td class="num">${fmtDur(f.travel)}</td><td class="num">${fmtDur(f.site)}</td>
+        ${ctx.isAdmin ? `<td class="num">${money(f.cost)}</td><td><button class="icon-btn" data-del="${j.id}" aria-label="Delete job">🗑</button></td>` : ''}
+      </tr>`;
+    });
+    out.innerHTML = jobs.length ? `
+      <div class="stats small">
+        <div class="stat"><b>${jobs.length}</b><span>Jobs</span></div>
+        <div class="stat"><b>${fmtDur(tTravel)}</b><span>Travel</span></div>
+        <div class="stat"><b>${fmtDur(tSite)}</b><span>On site</span></div>
+        ${ctx.isAdmin ? `<div class="stat"><b>${money(tCost)}</b><span>Est. cost</span></div>` : ''}
+      </div>
+      <div class="table-wrap"><table class="tbl"><thead><tr>
+        <th>Property</th>${ctx.isAdmin ? '<th>Trade</th>' : ''}<th>Date</th><th>Left</th><th>Arrived</th><th>Finished</th>
+        <th class="num">Travel</th><th class="num">On site</th>${ctx.isAdmin ? '<th class="num">Est. cost</th><th></th>' : ''}
+      </tr></thead><tbody>${rows.join('')}</tbody></table></div>
+      ${ctx.isAdmin ? '<p class="hint">Estimated cost = (travel + on-site time) × the trade\'s hourly rate when the job started. Use it to check their invoice.</p>' : ''}`
+      : '<div class="empty-state small">No jobs in this period.</div>';
+    out.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
+      if (!(await confirmBox('Delete this job record?', { yes: 'Delete', danger: true }))) return;
+      try { await q(sb.from('jobs').delete().eq('id', b.dataset.del)); toast('Job deleted'); draw(); } catch (err) { showError(err); }
+    });
+  };
+  const bind = (id, key) => el.querySelector(id)?.addEventListener(id === '#search' ? 'input' : 'change', (e) => { state[key] = e.target.value; draw().catch(showError); });
+  bind('#from', 'from'); bind('#to', 'to'); bind('#trade', 'trade'); bind('#search', 'search');
+  await draw();
+  const onLive = (e) => { if (e.detail === 'jobs') draw().catch(() => {}); };
+  window.addEventListener('hub:live', onLive);
+  ctx.onLeave(() => window.removeEventListener('hub:live', onLive));
+}
+
+// ---------- audit log ----------
+export async function renderAudit(el) {
+  const [props, trades] = await Promise.all([
+    q(sb.from('properties').select('id,name').order('name')),
+    q(sb.from('trades').select('id,business_name').order('business_name')),
+  ]);
+  el.innerHTML = `
+    <div class="page-head"><h1>Audit log</h1></div>
+    <p class="hint">Every time anyone reveals or changes a key safe code.</p>
+    <div class="toolbar wrap">
+      <select id="prop"><option value="">All properties</option>${props.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
+      <select id="trade"><option value="">Everyone</option><option value="staff">Staff only</option>${trades.map((t) => `<option value="${t.id}">${esc(t.business_name)}</option>`).join('')}</select>
+    </div>
+    <div id="out"><div class="loading">Loading…</div></div>`;
+  const out = el.querySelector('#out');
+  const draw = async () => {
+    let query = sb.from('audit_log').select('*, properties(id,name), trades(business_name)').order('created_at', { ascending: false }).limit(500);
+    const pv = el.querySelector('#prop').value, tv = el.querySelector('#trade').value;
+    if (pv) query = query.eq('property_id', pv);
+    if (tv === 'staff') query = query.is('trade_id', null); else if (tv) query = query.eq('trade_id', tv);
+    const rows = await q(query);
+    out.innerHTML = rows.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>When</th><th>Who</th><th>Business</th><th>Property</th><th>What</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td>${fmtDateTime(r.created_at)}</td><td>${esc(r.member_name || r.member_email)}</td><td>${esc(r.trades?.business_name || 'Staff')}</td>
+        <td>${r.properties ? `<a href="#/p/${r.properties.id}">${esc(r.properties.name)}</a>` : '—'}</td><td>${esc(r.action)}</td></tr>`).join('')}
+      </tbody></table></div>${rows.length === 500 ? '<p class="muted">Showing the latest 500. Filter to see older entries.</p>' : ''}`
+      : '<div class="empty-state small">Nothing logged yet.</div>';
+  };
+  el.querySelector('#prop').onchange = () => draw().catch(showError);
+  el.querySelector('#trade').onchange = () => draw().catch(showError);
+  await draw();
+}
+
+// ---------- team (staff list; owner adds/removes staff) + settings ----------
+export async function renderTeam(el, ctx) {
+  const staff = await q(sb.from('members').select('*').in('role', ['owner', 'staff']).order('role').order('created_at'));
+  const label = { owner: 'Main admin', staff: 'Staff' };
+  el.innerHTML = `
+    <div class="page-head"><h1>Team</h1>${ctx.isOwner ? '<button class="btn primary" id="add">+ Add staff</button>' : ''}</div>
+    <section class="card">
+      <p class="hint">${ctx.isOwner ? 'Staff can manage properties, trades and access. Only a main admin can add or remove staff.' : 'Only the main admin can add or remove staff.'}</p>
+      ${staff.map((m) => `<div class="login-row">
+        <div><b>${esc(m.full_name || m.email)}</b> <span class="badge ${m.role === 'owner' ? 'ok' : 'muted'}">${label[m.role]}</span> ${m.active ? '' : '<span class="badge muted">Off</span>'}
+          <div class="muted">${esc(m.email)}</div></div>
+        ${ctx.isOwner && m.email !== ctx.me.email ? `<div class="login-acts">
+          <button class="btn small" data-send="${esc(m.email)}">Send login email</button>
+          <button class="btn small ghost" data-role="${m.id}" data-to="${m.role === 'owner' ? 'staff' : 'owner'}">${m.role === 'owner' ? 'Make staff' : 'Make main admin'}</button>
+          <button class="btn small ghost" data-toggle="${m.id}" data-on="${m.active}">${m.active ? 'Switch off' : 'Switch on'}</button>
+          <button class="icon-btn" data-remove="${m.id}" aria-label="Remove">🗑</button></div>` : ''}
+      </div>`).join('')}
+    </section>
+    <section class="card form"><h2>Settings</h2>
+      <form id="settings" class="inline-form">
+        ${field('Flag key safe codes not changed in (months)', 'months', ctx.settings.code_reminder_months, { type: 'number' })}
+        <button class="btn">Save</button>
+      </form>
+    </section>`;
+
+  el.querySelector('#add')?.addEventListener('click', () => {
+    const m = modal({ title: 'Add staff', body: `<form id="sf">
+      ${field('Email', 'email', '', { type: 'email', required: true })}
+      ${field('Name', 'full_name', '')}
+      ${field('Role', 'role', 'staff', { options: [['staff', 'Staff'], ['owner', 'Main admin']] })}
+      <label class="check"><input type="checkbox" name="send" checked> Email them a login now</label>
+      <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Add</button></div></form>` });
+    m.el.querySelector('#sf').onsubmit = async (e) => {
+      e.preventDefault(); const f = e.target; const btn = f.querySelector('.primary'); busy(btn, true);
+      const email = f.email.value.trim().toLowerCase();
+      try {
+        await q(sb.from('members').insert({ email, full_name: f.full_name.value.trim() || null, role: f.role.value }));
+        if (f.send.checked) await sendLoginEmail(email);
+        m.close(); toast('Staff member added'); ctx.refresh();
+      } catch (err) { busy(btn, false); if (/duplicate key/i.test(err.message)) toast('That email already has a login.', 'error'); else showError(err); }
+    };
+  });
+  el.querySelectorAll('[data-send]').forEach((b) => b.onclick = async () => {
+    busy(b, true, 'Sending…');
+    try { await sendLoginEmail(b.dataset.send); toast('Login email sent'); } catch (err) { showError(err); }
+    busy(b, false);
+  });
+  el.querySelectorAll('[data-role]').forEach((b) => b.onclick = async () => {
+    try { await q(sb.from('members').update({ role: b.dataset.to }).eq('id', b.dataset.role)); toast('Role updated'); ctx.refresh(); } catch (err) { showError(err); }
+  });
+  el.querySelectorAll('[data-toggle]').forEach((b) => b.onclick = async () => {
+    const on = b.dataset.on !== 'true';
+    try { await q(sb.from('members').update({ active: on }).eq('id', b.dataset.toggle)); ctx.refresh(); } catch (err) { showError(err); }
+  });
+  el.querySelectorAll('[data-remove]').forEach((b) => b.onclick = async () => {
+    if (!(await confirmBox('Remove this staff member? They lose access straight away.', { yes: 'Remove', danger: true }))) return;
+    try { await q(sb.from('members').delete().eq('id', b.dataset.remove)); toast('Removed'); ctx.refresh(); } catch (err) { showError(err); }
+  });
+  el.querySelector('#settings').onsubmit = async (e) => {
+    e.preventDefault();
+    const months = Math.max(1, Math.round(Number(e.target.months.value) || 6));
+    try { await q(sb.from('app_settings').update({ code_reminder_months: months }).eq('id', 1)); ctx.settings.code_reminder_months = months; toast('Saved'); }
+    catch (err) { showError(err); }
+  };
+}

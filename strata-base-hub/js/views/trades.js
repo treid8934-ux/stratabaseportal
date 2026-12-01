@@ -1,0 +1,204 @@
+import { sb, q, sendLoginEmail } from '../supabase.js';
+import {
+  esc, multiline, field, formValues, toast, showError, busy, confirmBox, modal, insuranceBadge,
+  fmtDate, fmtDur, money, jobFigures, timeAgo, daysUntil,
+} from '../ui.js';
+import { INSURANCE_WARNING_DAYS } from '../config.js';
+
+const TRADE_TYPES = ['Plumber', 'Electrician', 'Locksmith', 'Handyman', 'Painter', 'Carpenter', 'Roofer', 'Gardener', 'Cleaner', 'Pest control', 'Fire services', 'Builder', 'Other'];
+
+// ---------- directory (admins only) ----------
+export async function renderTradeList(el, ctx) {
+  const [trades, access] = await Promise.all([
+    q(sb.from('trades').select('*').order('business_name')),
+    q(sb.from('access').select('trade_id,expires_at')),
+  ]);
+  const now = new Date();
+  const count = {};
+  access.filter((a) => !a.expires_at || new Date(a.expires_at) > now).forEach((a) => { count[a.trade_id] = (count[a.trade_id] || 0) + 1; });
+
+  el.innerHTML = `
+    <div class="page-head"><h1>Trades</h1><a class="btn primary" href="#/trades/new">+ Add trade</a></div>
+    <div class="toolbar"><input type="search" id="search" placeholder="Search trades…"></div>
+    <div class="trade-grid" id="grid"></div>`;
+  const grid = el.querySelector('#grid');
+  const draw = () => {
+    const w = el.querySelector('#search').value.toLowerCase();
+    const rows = trades.filter((t) => [t.business_name, t.contact_name, t.trade_type].join(' ').toLowerCase().includes(w));
+    grid.innerHTML = rows.length ? rows.map((t) => `
+      <a class="card trade-card ${t.active ? '' : 'inactive'}" href="#/t/${t.id}">
+        <div class="tc-top"><b>${esc(t.business_name)}</b>${t.active ? '' : '<span class="badge muted">Inactive</span>'}</div>
+        <div class="muted">${esc([t.trade_type, t.contact_name].filter(Boolean).join(' · '))}</div>
+        <div class="tc-badges">${insuranceBadge(t.insurance_expiry, INSURANCE_WARNING_DAYS)}
+          <span class="badge muted">${count[t.id] || 0} propert${count[t.id] === 1 ? 'y' : 'ies'}</span></div>
+      </a>`).join('')
+      : `<div class="empty-state"><h2>${trades.length ? 'No matches' : 'No trades yet'}</h2>${trades.length ? '' : '<p>Add your first trade to start giving out access.</p>'}</div>`;
+  };
+  el.querySelector('#search').addEventListener('input', draw);
+  draw();
+}
+
+// ---------- profile ----------
+export async function renderTradeProfile(el, ctx, { id }) {
+  const [t, logins, access, jobs, notes] = await Promise.all([
+    q(sb.from('trades').select('*').eq('id', id).single()),
+    q(sb.from('members').select('*').eq('trade_id', id).order('created_at')),
+    q(sb.from('access').select('*, properties(id,name,address,suburb)').eq('trade_id', id)),
+    q(sb.from('jobs').select('*, properties(name)').eq('trade_id', id).order('created_at', { ascending: false }).limit(15)),
+    q(sb.from('job_notes').select('id,body,created_at,property_id,properties(name)').eq('trade_id', id).order('created_at', { ascending: false }).limit(10)),
+  ]);
+  const now = new Date();
+  const liveAccess = access.filter((a) => a.properties).sort((a, b) => a.properties.name.localeCompare(b.properties.name));
+
+  el.innerHTML = `
+    <div class="page-head">
+      <div><a class="back" href="#/trades">← Trades</a><h1>${esc(t.business_name)}</h1>
+        <p class="sub">${esc([t.trade_type, t.contact_name].filter(Boolean).join(' · '))}</p></div>
+      <div class="head-actions"><a class="btn" href="#/t/${id}/edit">Edit</a></div>
+    </div>
+    <div class="prop-grid">
+      <div class="col">
+        <section class="card"><h2>Details</h2>
+          <dl class="dl">
+            <dt>Phone</dt><dd>${t.phone ? `<a href="tel:${esc(t.phone.replace(/\s/g, ''))}">${esc(t.phone)}</a>` : '—'}</dd>
+            <dt>Email</dt><dd>${t.email ? `<a href="mailto:${esc(t.email)}">${esc(t.email)}</a>` : '—'}</dd>
+            <dt>Website</dt><dd>${t.website ? `<a href="${esc(/^https?:\/\//.test(t.website) ? t.website : 'https://' + t.website)}" target="_blank" rel="noopener">${esc(t.website)}</a>` : '—'}</dd>
+            <dt>Licence no.</dt><dd>${esc(t.licence_number || '—')}</dd>
+            <dt>Insurance</dt><dd>${insuranceBadge(t.insurance_expiry, INSURANCE_WARNING_DAYS)}</dd>
+            <dt>Hourly rate</dt><dd>${t.hourly_rate != null ? money(t.hourly_rate) : '—'}</dd>
+            <dt>Status</dt><dd>${t.active ? 'Active' : '<span class="badge muted">Inactive — no access to any property</span>'}</dd>
+          </dl>
+        </section>
+        <section class="card"><div class="card-head"><h2>Logins</h2><button class="btn small" id="addLogin">+ Add login</button></div>
+          <p class="hint">People at this business who can log in. They only see properties ticked below.</p>
+          ${logins.length ? logins.map((m) => `<div class="login-row">
+            <div><b>${esc(m.full_name || m.email)}</b><div class="muted">${esc(m.email)}</div></div>
+            <div class="login-acts">${m.active ? '' : '<span class="badge muted">Off</span>'}
+              <button class="btn small" data-send="${esc(m.email)}" ${m.active ? '' : 'disabled'}>Send login email</button>
+              <button class="btn small ghost" data-toggle="${m.id}" data-on="${m.active}">${m.active ? 'Switch off' : 'Switch on'}</button>
+              <button class="icon-btn" data-remove="${m.id}" aria-label="Remove login">🗑</button></div></div>`).join('')
+            : '<p class="muted">No logins yet — add one so they can see their properties.</p>'}
+        </section>
+        <section class="card private"><h2>Private admin notes</h2><p class="hint">Only staff see this.</p>
+          <p>${t.admin_notes ? multiline(t.admin_notes) : '<span class="muted">Nothing yet.</span>'}</p></section>
+      </div>
+      <div class="col">
+        <section class="card"><h2>Property access (${liveAccess.length})</h2>
+          ${liveAccess.length ? `<ul class="plain">${liveAccess.map((a) => {
+            const exp = a.expires_at ? new Date(a.expires_at) : null;
+            return `<li><a href="#/p/${a.properties.id}">${esc(a.properties.name)}</a> <span class="muted">${esc(a.properties.suburb || '')}</span>
+              ${exp ? (exp < now ? '<span class="badge danger">Expired</span>' : `<span class="badge muted">until ${fmtDate(exp)}</span>`) : ''}</li>`;
+          }).join('')}</ul>` : '<p class="muted">No properties yet. Open a property and tick this trade to give access.</p>'}
+        </section>
+        <section class="card"><h2>Recent jobs</h2>
+          ${jobs.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Property</th><th>Date</th><th class="num">Time</th><th class="num">Est. cost</th></tr></thead><tbody>
+            ${jobs.map((j) => { const f = jobFigures(j); return `<tr><td>${esc(j.properties?.name || '—')}</td><td>${fmtDate(j.en_route_at || j.on_site_at)}</td>
+              <td class="num">${f.status === 'Done' ? fmtDur((f.travel || 0) + (f.site || 0)) : `<span class="badge ok">${f.status}</span>`}</td><td class="num">${money(f.cost)}</td></tr>`; }).join('')}
+          </tbody></table></div>` : '<p class="muted">No jobs yet.</p>'}
+        </section>
+        <section class="card"><h2>Recent notes</h2>
+          ${notes.length ? notes.map((n) => `<article class="note small"><header><a href="#/p/${n.property_id}">${esc(n.properties?.name || 'Property')}</a><span class="muted">${timeAgo(n.created_at)}</span></header><p>${multiline(n.body)}</p></article>`).join('')
+            : '<p class="muted">No notes yet.</p>'}
+        </section>
+      </div>
+    </div>`;
+
+  el.querySelector('#addLogin').onclick = () => addLogin(ctx, t);
+  el.querySelectorAll('[data-send]').forEach((b) => b.onclick = async () => {
+    busy(b, true, 'Sending…');
+    try { await sendLoginEmail(b.dataset.send); toast(`Login email sent to ${b.dataset.send}`); }
+    catch (err) { showError(err); }
+    busy(b, false);
+  });
+  el.querySelectorAll('[data-toggle]').forEach((b) => b.onclick = async () => {
+    const on = b.dataset.on !== 'true';
+    try { await q(sb.from('members').update({ active: on }).eq('id', b.dataset.toggle)); toast(on ? 'Login switched on' : 'Login switched off — they lose access now'); ctx.refresh(); }
+    catch (err) { showError(err); }
+  });
+  el.querySelectorAll('[data-remove]').forEach((b) => b.onclick = async () => {
+    if (!(await confirmBox('Remove this login? They will lose access straight away.', { yes: 'Remove', danger: true }))) return;
+    try { await q(sb.from('members').delete().eq('id', b.dataset.remove)); toast('Login removed'); ctx.refresh(); }
+    catch (err) { showError(err); }
+  });
+}
+
+function addLogin(ctx, trade) {
+  const m = modal({ title: `Add a login for ${trade.business_name}`, body: `
+    <form id="lf">
+      ${field('Email', 'email', '', { type: 'email', required: true })}
+      ${field('Name', 'full_name', '', { placeholder: 'e.g. Pete' })}
+      <label class="check"><input type="checkbox" name="send" checked> Email them a login now</label>
+      <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Add login</button></div>
+    </form>` });
+  m.el.querySelector('#lf').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target; const btn = f.querySelector('.primary'); busy(btn, true);
+    const email = f.email.value.trim().toLowerCase();
+    try {
+      await q(sb.from('members').insert({ email, full_name: f.full_name.value.trim() || null, role: 'trade', trade_id: trade.id }));
+      if (f.send.checked) await sendLoginEmail(email);
+      m.close(); toast(f.send.checked ? `Added and emailed ${email}` : `Added ${email}`); ctx.refresh();
+    } catch (err) {
+      busy(btn, false);
+      if (/duplicate key/i.test(err.message)) toast('That email already has a login.', 'error'); else showError(err);
+    }
+  };
+}
+
+// ---------- add / edit ----------
+export async function renderTradeEdit(el, ctx, id) {
+  const t = id ? await q(sb.from('trades').select('*').eq('id', id).single()) : { active: true };
+  el.innerHTML = `
+    <div class="page-head"><h1>${id ? 'Edit trade' : 'Add trade'}</h1><a class="btn ghost" href="${id ? `#/t/${id}` : '#/trades'}">Cancel</a></div>
+    <form id="f" class="card form">
+      <div class="grid2">
+        ${field('Business name', 'business_name', t.business_name, { required: true })}
+        ${field('Trade type', 'trade_type', t.trade_type || '', { options: [['', 'Choose…'], ...TRADE_TYPES.map((x) => [x, x])] })}
+        ${field('Contact name', 'contact_name', t.contact_name)}
+        ${field('Phone', 'phone', t.phone, { type: 'tel' })}
+        ${field('Business email', 'email', t.email, { type: 'email' })}
+        ${field('Website', 'website', t.website)}
+        ${field('Licence number', 'licence_number', t.licence_number)}
+        ${field('Insurance expiry', 'insurance_expiry', t.insurance_expiry, { type: 'date', hint: `You'll get a warning ${INSURANCE_WARNING_DAYS} days before it lapses.` })}
+        ${field('Hourly rate (AUD, ex GST)', 'hourly_rate', t.hourly_rate, { type: 'number', hint: 'Used to estimate job costs.' })}
+      </div>
+      ${field('Private admin notes', 'admin_notes', t.admin_notes, { textarea: true, rows: 4, hint: 'Never shown to trades.' })}
+      ${id ? '' : `<h3>First login</h3>${field('Login email', 'login_email', '', { type: 'email', hint: 'The person who will use the app. You can add more later.' })}
+        <label class="check"><input type="checkbox" name="send" checked> Email them a login now</label>`}
+      <label class="check"><input type="checkbox" name="active" ${t.active ? 'checked' : ''}> Active (untick to block all their access)</label>
+      <div class="actions">
+        ${id ? '<button type="button" class="btn danger ghost" id="del">Delete trade</button>' : ''}
+        <button class="btn primary" type="submit">${id ? 'Save changes' : 'Add trade'}</button>
+      </div>
+    </form>`;
+
+  const form = el.querySelector('#f');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]'); busy(btn, true);
+    const v = formValues(form);
+    const loginEmail = v.login_email?.toLowerCase(); const send = !!form.querySelector('[name=send]')?.checked;
+    delete v.login_email; delete v.send;
+    v.active = form.querySelector('[name=active]').checked;
+    if (v.hourly_rate != null) v.hourly_rate = Number(v.hourly_rate);
+    try {
+      let tid = id;
+      if (id) await q(sb.from('trades').update(v).eq('id', id));
+      else tid = (await q(sb.from('trades').insert(v).select('id').single())).id;
+      if (loginEmail) {
+        await q(sb.from('members').insert({ email: loginEmail, full_name: v.contact_name, role: 'trade', trade_id: tid }));
+        if (send) await sendLoginEmail(loginEmail);
+      }
+      toast('Saved');
+      ctx.go(`t/${tid}`);
+    } catch (err) {
+      busy(btn, false);
+      if (/duplicate key/i.test(err.message)) toast('That login email is already in use.', 'error'); else showError(err);
+    }
+  };
+  el.querySelector('#del')?.addEventListener('click', async () => {
+    if (!(await confirmBox(`Delete ${t.business_name}? Their logins and property access are removed. Past jobs are deleted too — consider untick "Active" instead.`, { yes: 'Delete', danger: true }))) return;
+    try { await q(sb.from('trades').delete().eq('id', id)); toast('Trade deleted'); ctx.go('trades'); }
+    catch (err) { showError(err); }
+  });
+}
