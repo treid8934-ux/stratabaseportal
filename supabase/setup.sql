@@ -457,3 +457,18 @@ alter publication supabase_realtime add table public.access, public.jobs, public
 insert into public.members (email, full_name, role) values
   (lower('DADS-EMAIL@example.com'),    'Dad',     'owner'),
   (lower('CHARLIES-EMAIL@example.com'),'Charlie', 'staff');
+
+-- ---------------------------------------------------------------------
+-- STEP 8 — table permissions (newer Supabase projects don't grant these
+-- by default). Row Level Security above still decides which rows.
+-- ---------------------------------------------------------------------
+revoke all on all tables in schema public from anon;
+revoke all on public.property_secrets from anon, authenticated;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+grant select, insert, update, delete on
+  public.trades, public.members, public.properties, public.access, public.property_photos,
+  public.job_notes, public.job_note_photos, public.jobs
+to authenticated;
+grant select on public.audit_log to authenticated;
+grant select, update on public.app_settings to authenticated;
+grant all on all tables in schema public to service_role;

@@ -121,3 +121,6 @@ grant execute on function public.member_login_status() to authenticated;
 
 -- The old "is this email set up?" check is no longer needed.
 drop function if exists public.is_invited(text);
+
+revoke all on public.member_credentials from anon, authenticated;
+grant all on public.member_credentials to service_role;
