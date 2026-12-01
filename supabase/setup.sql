@@ -153,7 +153,7 @@ create index on public.audit_log (created_at desc);
 -- ---------------------------------------------------------------------
 
 create or replace function public.current_email() returns text
-language sql stable as $$
+language sql stable set search_path = public as $$
   select lower(coalesce(auth.jwt() ->> 'email', ''))
 $$;
 
@@ -292,7 +292,7 @@ create trigger job_notes_author before insert on public.job_notes
   for each row execute function public.job_note_author();
 
 create or replace function public.touch_updated_at() returns trigger
-language plpgsql as $$ begin new.updated_at := now(); return new; end $$;
+language plpgsql set search_path = public as $$ begin new.updated_at := now(); return new; end $$;
 create trigger properties_touch before update on public.properties
   for each row execute function public.touch_updated_at();
 
@@ -304,6 +304,17 @@ grant execute on function public.reveal_code(uuid) to authenticated;
 grant execute on function public.set_code(uuid, text) to authenticated;
 grant execute on function public.job_step(uuid, text) to authenticated;
 grant execute on function public.is_invited(text) to anon, authenticated;
+
+-- Helper functions are only for signed-in users (used inside the rules).
+revoke execute on function public.my_role() from public, anon;
+revoke execute on function public.is_admin() from public, anon;
+revoke execute on function public.is_owner() from public, anon;
+revoke execute on function public.my_trade_id() from public, anon;
+revoke execute on function public.has_access(uuid) from public, anon;
+revoke execute on function public.has_access_text(text) from public, anon;
+revoke execute on function public.job_note_author() from public, anon, authenticated;
+grant execute on function public.my_role(), public.is_admin(), public.is_owner(), public.my_trade_id() to authenticated;
+grant execute on function public.has_access(uuid), public.has_access_text(text) to authenticated;
 
 -- ---------------------------------------------------------------------
 -- STEP 4 — Row Level Security (the real lock on every table)
