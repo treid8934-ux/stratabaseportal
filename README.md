@@ -1,1 +1,122 @@
-# stratabaseportal
+# Strata Base Trades Hub
+
+Trades log in with their email and see only the properties they've been given. On each property they get the key safe code (every reveal is logged), photos, a map, the emergency info and job notes. Staff manage properties, trades and access from a desktop layout. Changes to access apply straight away.
+
+**How it's built:** plain HTML, CSS and JavaScript, so there's no build step and nothing to install. It uses three services:
+- **GitHub** holds the code.
+- **Vercel** puts it online.
+- **Supabase** handles logins, the database, photos and live updates.
+
+I chose plain files over Next.js because you can edit them directly in GitHub, and Vercel serves them as they are.
+
+All the security lives in the database (Supabase "Row Level Security"), not just in the screens. Even someone poking at the site with developer tools can't read a property they haven't been given, read a code without it being logged, or change a code.
+
+---
+
+## What's in the folder
+
+```
+index.html            the page shell
+manifest.json         makes it installable on a phone home screen
+vercel.json           security headers for Vercel
+css/styles.css        all the styling
+icons/                placeholder logo: swap for the Strata Base logo (same file names)
+js/config.js          ← your Supabase URL and key go here
+js/app.js             logins, menu, page routing, live updates
+js/supabase.js        connection to Supabase
+js/ui.js              shared helpers (formatting, dialogs, photos, CSV)
+js/views/             one file per area: login, properties, property page, trades, import, admin pages
+supabase/setup.sql    the database setup script, which you run once
+```
+
+---
+
+## Setup (about 30 minutes, once)
+
+### 1. Create the Supabase project
+1. Go to **supabase.com**, sign up (GitHub login is easiest), then click **New project**.
+2. Name it `strata-base-hub`, set a strong database password (save it in your password manager) and set the **Region to Sydney (ap-southeast-2)**.
+3. Wait a minute or two for it to finish setting up.
+
+### 2. Run the setup script
+1. Open `supabase/setup.sql`. At the very bottom, replace `DADS-EMAIL@example.com` and `CHARLIES-EMAIL@example.com` with their real emails. Dad becomes the main admin and Charlie becomes staff.
+2. In Supabase, open **SQL Editor** (left menu), click **New query**, paste in the whole file and click **Run**.
+3. You should see "Success. No rows returned." If you get an error, copy it to Claude.
+
+### 3. Connect the site to Supabase
+1. In Supabase, go to **Project Settings → API** (on some versions it's **Data API** or **API Keys**).
+2. Copy the **Project URL** and the **anon / public** key.
+3. Paste them into `js/config.js`. These two values are meant to be public: the database rules protect the data, not the key. **Never** put the `service_role` key in the site.
+
+### 4. Set up the login emails
+Supabase's built-in email only delivers to your own Supabase team and only a few per hour, so trades won't get their emails until you do this step.
+
+1. **Send from your own email account.** Go to **Authentication → Emails → SMTP Settings** and turn on custom SMTP.
+   - **Gmail / Google Workspace:** host `smtp.gmail.com`, port `465`. The username is the full email address. The password must be a Google **App Password** (Google Account → Security → 2-Step Verification → App passwords).
+   - **Outlook / Microsoft 365:** host `smtp.office365.com`, port `587`, with the email address and its password. Your IT admin may need to allow "SMTP AUTH" for that mailbox.
+   - Set the sender name to `Strata Base`.
+2. **Add the 6-digit code to the emails.** Go to **Authentication → Emails → Templates**. Edit both **Magic Link** and **Confirm signup** so they contain:
+   ```html
+   <h2>Your Strata Base login</h2>
+   <p>Your code is: <strong>{{ .Token }}</strong></p>
+   <p>Or tap here to log in: <a href="{{ .ConfirmationURL }}">Log in to Strata Base</a></p>
+   ```
+   The code matters for phones: if a trade saved the hub to their home screen, typing the code logs them in there, whereas the link opens Safari.
+3. **Rate limit:** under **Authentication → Rate Limits**, raise "emails per hour" to around 30.
+
+### 5. Put the code on GitHub
+1. On **github.com**, click **New repository**. Name it `strata-base-hub` and set it to **Private**.
+2. Click **uploading an existing file**, drag in everything inside this folder (keep the folders), then click **Commit changes**.
+
+### 6. Put it online with Vercel
+1. On **vercel.com**, click **Add New → Project**, then **Import** the `strata-base-hub` repo.
+2. Framework preset: **Other**. Leave the build settings empty and click **Deploy**.
+3. Copy the web address it gives you (e.g. `strata-base-hub.vercel.app`). You can add a custom domain later under Settings → Domains.
+
+No environment variables are needed. The two public values live in `js/config.js`, which keeps this a plain site with no build step.
+
+### 7. Tell Supabase the site's address
+In Supabase, go to **Authentication → URL Configuration**:
+- **Site URL:** your Vercel address, e.g. `https://strata-base-hub.vercel.app`
+- **Redirect URLs:** add `https://strata-base-hub.vercel.app/**` (plus your custom domain if you add one)
+
+### 8. First login
+Dad opens the site, enters his email and uses the code or the link. From there:
+1. **Trades → + Add trade.** Fill in the details and their login email, and tick "Email them a login now".
+2. **Properties → Import CSV** to load the property list. There's a sample row on that page.
+3. Open a property and tick the trades who should have access under **Trade access**.
+4. **Team → + Add staff** to add more staff (only the main admin can do this).
+
+**On the phone:** open the site in Safari, tap Share → **Add to Home Screen**. In Chrome on Android, use the menu → **Install app**.
+
+### 9. Add the logo later
+Replace these files, keeping the same names:
+- `icons/favicon.svg`: the browser tab icon and the logo in the top bar
+- `icons/icon-192.png` and `icons/icon-512.png`: square PNGs
+- `icons/apple-touch-icon.png`: 180×180 PNG for iPhone home screens
+
+---
+
+## Test checklist (do this before giving trades access)
+
+Use two browsers, or one normal and one private window. Log in as dad in one and as a test trade in the other (use a second email of your own as the trade).
+
+- [ ] The trade sees **only** the properties ticked for them, and the search works.
+- [ ] Untick a property for the trade: it disappears from their list within a few seconds, without refreshing.
+- [ ] Re-tick it with an end date of today: it disappears by itself after midnight.
+- [ ] As the trade, open a property you **didn't** give them by pasting its link (`/#/p/<id>` copied from dad's browser): it shows "No access".
+- [ ] As the trade, tap **Reveal code**. In dad's **Audit log** the reveal appears with the trade's name and time.
+- [ ] The trade has no Edit button, no Change code button and no Trades, Audit or Team menu.
+- [ ] The trade taps **Heading there → I'm on site → Finished**. Dad sees them in "On site now" while they're there, then the job with travel time, on-site time and estimated cost under **Jobs**.
+- [ ] The trade adds a note with before and after photos. Dad can see it and delete it; the trade can't delete it.
+- [ ] Switch off the trade's login (Trades → their profile → Switch off): they lose access immediately.
+- [ ] Log in as Charlie (staff): Charlie can manage properties, trades and access, but has no "+ Add staff" button and can't remove dad.
+- [ ] Try logging in with an email that isn't set up: it says "That email isn't set up yet".
+
+---
+
+## Notes for later features
+
+- Each screen lives in its own file in `js/views/`. To add a page, write a function there and add a line to the route list at the top of `js/app.js`.
+- Database changes: add new tables in a new SQL file and always turn on Row Level Security with policies, copying the patterns in `setup.sql`.
+- **Know this:** the login screen checks whether an email is set up before sending a login, so someone could use it to test whether a given email is on the list. It can't reveal anything else. If that matters, remove the `is_invited` check in `js/views/login.js`.
