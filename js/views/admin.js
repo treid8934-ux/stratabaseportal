@@ -1,4 +1,4 @@
-import { sb, q, emailStatus } from '../supabase.js';
+import { sb, q, emailStatus, callFunction } from '../supabase.js';
 import { loginStatusMap, loginBadge, showInviteLink } from '../invites.js';
 import { startViewAs } from '../viewas.js';
 import { jobsPanel } from './workorders.js';
@@ -200,12 +200,7 @@ export async function renderTeam(el, ctx) {
       </form>
     </section>`;
 
-  emailStatus().then((st) => {
-    const c = el.querySelector('#mailCard'); if (!c) return;
-    c.innerHTML = st.configured
-      ? `<h2>Hub email</h2><p>✅ Personal links and new jobs are emailed automatically from <b>${esc(st.from)}</b>. Copies are in that mailbox's Sent Items, and replies go to its inbox.</p>`
-      : `<h2>Hub email</h2><p>Not connected yet, so links and job messages are copied and sent by hand. See "Hub email" in the README to connect a Microsoft 365 address.</p>`;
-  });
+  drawMailCard(el.querySelector('#mailCard'), ctx);
   el.querySelector('#add')?.addEventListener('click', () => {
     const m = modal({ title: 'Add staff', body: `<form id="sf">
       ${field('Email', 'email', '', { type: 'email', required: true })}
@@ -347,4 +342,45 @@ function editAccount(ctx, m) {
     try { await q(sb.from('members').delete().eq('id', m.id)); md.close(); toast('Login removed'); ctx.refresh(); }
     catch (err) { showError(err); }
   };
+}
+
+// ---------- hub email (Team page) ----------
+async function drawMailCard(card, ctx) {
+  if (!card) return;
+  // Coming back from the Microsoft sign-in.
+  const result = new URLSearchParams(location.hash.split('?')[1] || '').get('email');
+  if (result) {
+    const msg = {
+      connected: ['Hub email connected ✅', ''], wrong_account: ['That wasn’t trades@stratabase.au, so nothing was connected. Try again and sign in as trades@stratabase.au.', 'error'],
+      cancelled: ['Connection cancelled.', ''], expired: ['That took too long. Please try again.', 'error'], error: ['Microsoft sign-in didn’t work. Please try again.', 'error'],
+    }[result] || ['', ''];
+    if (msg[0]) toast(msg[0], msg[1]);
+    history.replaceState(null, '', '#/team');
+  }
+  const st = await emailStatus();
+  const owner = ctx.isOwner;
+  let html = '<h2>Hub email</h2>';
+  if (st.configured) {
+    html += `<p>✅ Personal links and new jobs are emailed automatically from <b>${esc(st.from)}</b>. Copies are in its Sent Items, and replies go to its inbox.</p>
+      <p class="hint">The hub can only send as this one account.${st.connectedAt ? ` Connected ${fmtDate(st.connectedAt)}.` : ''}</p>
+      ${owner ? '<div class="actions left"><button class="btn small" id="mailConnect">Reconnect</button><button class="btn small ghost danger-text" id="mailOff">Disconnect</button></div>' : ''}`;
+  } else if (st.appReady) {
+    html += `<p>Almost there: Microsoft has approved the hub. Now connect the sending account.</p>
+      ${owner ? `<p class="hint">Tap the button and sign in as <b>${esc(st.from)}</b>. If Microsoft shows your own account, choose <b>Use another account</b>.</p>
+      <div class="actions left"><button class="btn primary" id="mailConnect">Connect ${esc(st.from)}</button></div>` : '<p class="hint">Ask a main admin to connect it.</p>'}`;
+  } else {
+    html += `<p>Not connected yet, so links and job messages are copied and sent by hand.</p>
+      <p class="hint">A Microsoft 365 admin needs to register the hub first (see "Hub email" in the README). Then the Microsoft details go into Supabase.</p>`;
+  }
+  card.innerHTML = html;
+  card.querySelector('#mailConnect')?.addEventListener('click', async (e) => {
+    busy(e.currentTarget, true, 'Opening Microsoft…');
+    try { const r = await callFunction('send-email', { type: 'connect_url' }); location.href = r.url; }
+    catch (err) { busy(e.currentTarget, false); showError(err); }
+  });
+  card.querySelector('#mailOff')?.addEventListener('click', async () => {
+    if (!(await confirmBox('Disconnect hub email? Links and job messages will go back to copy-and-paste until it’s reconnected.', { yes: 'Disconnect', danger: true }))) return;
+    try { await callFunction('send-email', { type: 'disconnect' }); toast('Hub email disconnected'); location.reload(); }
+    catch (err) { showError(err); }
+  });
 }

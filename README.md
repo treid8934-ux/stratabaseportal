@@ -90,17 +90,22 @@ Records key safe code reveals and changes, jobs (created, edited, accepted, comp
 - Setup: run `supabase/007_job_audit.sql`.
 
 ### Hub email (Microsoft 365)
-When connected, the hub emails personal PIN links and new jobs automatically from one Stratabase address via Microsoft Graph. Copies go in that mailbox's Sent Items, and replies land in its inbox. Until it's connected, everything falls back to copy-and-paste messages.
+When connected, the hub emails personal PIN links and new jobs automatically from **trades@stratabase.au**. Copies go in its Sent Items, and replies land in its inbox. Until it's connected, everything falls back to copy-and-paste messages.
 
-**One-time setup, done by a Microsoft 365 admin:**
-1. Sign in at **entra.microsoft.com** → **Applications → App registrations → New registration**. Name it `Stratabase Trades Hub email`, choose "Accounts in this organizational directory only", leave Redirect URI blank, then click **Register**.
-2. From the Overview page, copy the **Application (client) ID** and **Directory (tenant) ID**.
-3. **API permissions → Add a permission → Microsoft Graph → Application permissions → Mail.Send → Add**, then click **Grant admin consent**.
-4. **Certificates & secrets → New client secret** (24 months). Copy the **Value** straight away, because it's only shown once.
-5. In Supabase → Edge Functions → Secrets, add `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET` and `MAIL_FROM` (the sending address).
-6. Set a reminder to make a new client secret before it expires.
+**Only that one account:** the hub uses Microsoft's *delegated* permission, which means it can only act as the account that signed in to approve it. The sign-in step also refuses any account other than trades@stratabase.au.
 
-The server function is `supabase/functions/send-email` (Verify JWT **on**). Only staff can trigger it, recipients always come from the hub's own records, and every email sent is recorded in the audit log.
+**Setup:**
+1. A Microsoft 365 admin registers the app at **entra.microsoft.com → Applications → App registrations → New registration**:
+   - Name: `Stratabase Trades Hub email`
+   - Who can use it: *Accounts in this organizational directory only*
+   - Redirect URI: platform **Web**, `https://vjrmexyspdmbkqlagviz.supabase.co/functions/v1/ms-callback`
+2. Under **API permissions → Add a permission → Microsoft Graph → Delegated permissions**, tick **Mail.Send** and **offline_access** (User.Read is already there). Click **Add**, then **Grant admin consent**. Don't use *Application permissions*.
+3. Under **Certificates & secrets → New client secret** (24 months), copy the **Value**. Also copy the **Application (client) ID** and **Directory (tenant) ID** from Overview.
+4. Put them in Supabase → Edge Functions → Secrets as `MS_CLIENT_ID`, `MS_TENANT_ID` and `MS_CLIENT_SECRET`.
+5. In the hub, go to **Team → Hub email → Connect trades@stratabase.au** and sign in as trades@stratabase.au.
+6. Make a new client secret before the old one expires. If the hub says the sign-in expired, a main admin clicks **Reconnect**.
+
+Server functions: `supabase/functions/send-email` (Verify JWT **on**) and `supabase/functions/ms-callback` (Verify JWT **off**). Database: `supabase/009_hub_email.sql`. Only staff can send, recipients always come from the hub's own records, and every email is recorded in the audit log.
 
 ### 5. Put the code on GitHub
 1. On **github.com**, click **New repository**. Name it `stratabaseportal` and set it to **Private**.

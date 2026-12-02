@@ -1,17 +1,18 @@
-// send-email: sends hub emails from ONE Microsoft 365 address via Microsoft Graph.
+// send-email: sends hub emails as ONE Microsoft 365 account (trades@stratabase.au)
+// using DELEGATED permission: the hub can only act as the account that signed in
+// to approve it, and ms-callback refuses any account other than MAIL_FROM.
 //
-//   { type: "status" }                          → is email connected, and from which address
+//   { type: "status" }                          → connected? from which address?
+//   { type: "connect_url" }   (main admin)      → Microsoft sign-in link to connect trades@
+//   { type: "disconnect" }    (main admin)      → forget the connection
 //   { type: "invite", member_id, reset?, origin } → email someone their personal PIN link
 //   { type: "job", work_order_id, origin }       → email a trade about a job
 //
-// Only staff / main admins can call it, and the database rules still decide who
-// may make a link for whom (staff: trade logins only). Recipients always come
-// from the database, so the hub can't be used to email arbitrary addresses.
+// Only staff / main admins can call it; recipients always come from the database.
 //
 // Secrets (Supabase → Edge Functions → Secrets):
 //   MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET  – from the Microsoft app registration
-//   MAIL_FROM                                     – the address every email comes from
-//   SITE_URL (optional)                           – e.g. https://stratabaseportal.vercel.app
+//   MAIL_FROM (optional, default trades@stratabase.au), SITE_URL (optional)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const cors = {
@@ -27,8 +28,10 @@ const BUSINESS = "Stratabase";
 const APP = "Trades Hub";
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
-function configured() {
-  return !!(env("MS_TENANT_ID") && env("MS_CLIENT_ID") && env("MS_CLIENT_SECRET") && env("MAIL_FROM"));
+const MAIL_FROM = () => (env("MAIL_FROM") || "trades@stratabase.au").toLowerCase();
+const REDIRECT = () => `${env("SUPABASE_URL")}/functions/v1/ms-callback`;
+function appReady() {
+  return !!(env("MS_TENANT_ID") && env("MS_CLIENT_ID") && env("MS_CLIENT_SECRET"));
 }
 
 // Links in emails always point at the real site.
@@ -39,26 +42,37 @@ function siteUrl(origin?: string) {
   return "https://stratabaseportal.vercel.app";
 }
 
-async function graphToken() {
+// Swap the stored sign-in token for a fresh access token (Microsoft rotates it each time).
+// deno-lint-ignore no-explicit-any
+async function graphToken(service: any) {
+  const { data: conn } = await service.from("mail_connection").select("*").eq("id", 1).maybeSingle();
+  if (!conn) throw new Error("Hub email isn't connected. A main admin needs to connect trades@ on the Team page.");
   const res = await fetch(`https://login.microsoftonline.com/${env("MS_TENANT_ID")}/oauth2/v2.0/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       client_id: env("MS_CLIENT_ID"),
       client_secret: env("MS_CLIENT_SECRET"),
-      scope: "https://graph.microsoft.com/.default",
-      grant_type: "client_credentials",
+      grant_type: "refresh_token",
+      refresh_token: conn.refresh_token,
+      scope: "offline_access Mail.Send User.Read",
     }),
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok || !body.access_token) throw new Error(`Microsoft sign-in failed: ${body.error_description || body.error || res.status}`);
+  if (!res.ok || !body.access_token) {
+    throw new Error(`Microsoft sign-in for ${conn.account} has expired or been revoked. A main admin needs to reconnect it on the Team page. (${body.error || res.status})`);
+  }
+  await service.from("mail_connection").update({
+    refresh_token: body.refresh_token || conn.refresh_token, last_used_at: new Date().toISOString(),
+  }).eq("id", 1);
   return body.access_token as string;
 }
 
-async function sendMail(to: string[], subject: string, html: string, text: string) {
-  const token = await graphToken();
-  const from = env("MAIL_FROM");
-  const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(from)}/sendMail`, {
+// deno-lint-ignore no-explicit-any
+async function sendMail(service: any, to: string[], subject: string, html: string) {
+  const token = await graphToken(service);
+  // /me = the connected account (trades@). Delegated permission can't send as anyone else.
+  const res = await fetch("https://graph.microsoft.com/v1.0/me/sendMail", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -74,7 +88,6 @@ async function sendMail(to: string[], subject: string, html: string, text: strin
     const b = await res.json().catch(() => ({}));
     throw new Error(`Microsoft refused to send: ${b?.error?.message || res.status}`);
   }
-  void text;
 }
 
 // A simple branded email: heading, paragraphs, one big button.
@@ -115,8 +128,29 @@ Deno.serve(async (req: Request) => {
     });
 
     const body = await req.json().catch(() => ({}));
-    if (body.type === "status") return json({ configured: configured(), from: env("MAIL_FROM") || null });
-    if (!configured()) return json({ configured: false, error: "Email isn't connected yet." }, 200);
+    const { data: conn } = await service.from("mail_connection").select("account, connected_at, last_used_at").eq("id", 1).maybeSingle();
+
+    if (body.type === "status") {
+      return json({ configured: appReady() && !!conn, appReady: appReady(), connected: !!conn, from: conn?.account || MAIL_FROM(), connectedAt: conn?.connected_at || null });
+    }
+    if (body.type === "connect_url" || body.type === "disconnect") {
+      if (me.role !== "owner") return json({ error: "Only a main admin can connect or disconnect hub email." }, 403);
+      if (body.type === "disconnect") {
+        await service.from("mail_connection").delete().eq("id", 1);
+        await service.from("audit_log").insert({ member_email: me.email, member_name: me.full_name || me.email, action: "Disconnected hub email" });
+        return json({ ok: true });
+      }
+      if (!appReady()) return json({ error: "The Microsoft app details haven't been added to Supabase yet." }, 400);
+      const state = crypto.randomUUID() + crypto.randomUUID();
+      await service.from("mail_oauth_state").delete().lt("created_at", new Date(Date.now() - 3600_000).toISOString());
+      await service.from("mail_oauth_state").insert({ state, admin_email: me.email });
+      const q = new URLSearchParams({
+        client_id: env("MS_CLIENT_ID"), response_type: "code", redirect_uri: REDIRECT(), response_mode: "query",
+        scope: "offline_access Mail.Send User.Read", state, login_hint: MAIL_FROM(), prompt: "select_account",
+      });
+      return json({ url: `https://login.microsoftonline.com/${env("MS_TENANT_ID")}/oauth2/v2.0/authorize?${q}` });
+    }
+    if (!appReady() || !conn) return json({ configured: false, error: "Hub email isn't connected yet." }, 200);
 
     const site = siteUrl(body.origin);
     const audit = (action: string, extra: Record<string, unknown> = {}) =>
@@ -141,9 +175,9 @@ Deno.serve(async (req: Request) => {
         `Tip: on an iPhone, tap Share → Add to Home Screen so it opens like an app.`,
       ], { label: body.reset ? "Choose a new PIN" : "Set my PIN", url: link },
         "This link only works once and expires in 14 days. Please don't forward it.");
-      await sendMail([member.email], subject, html, "");
+      await sendMail(service, [member.email], subject, html);
       await audit(`${body.reset ? "Emailed PIN reset link" : "Emailed personal link"} to ${member.full_name || member.email}`, { trade_id: member.trade_id });
-      return json({ sent: true, to: [member.email], from: env("MAIL_FROM"), link });
+      return json({ sent: true, to: [member.email], from: conn.account, link });
     }
 
     // ---------- job for a trade ----------
@@ -169,9 +203,9 @@ Deno.serve(async (req: Request) => {
         ...(w.description ? [esc(w.description).replace(/\n/g, "<br>")] : []),
         `Key safe details, directions and the job timer are in the hub. Please mark the job complete there when you're done.`,
       ], { label: "Open the job", url: link }, `Sent by ${esc(me.full_name || BUSINESS)} via the ${BUSINESS} ${APP}.`);
-      await sendMail(to, subject, html, "");
+      await sendMail(service, to, subject, html);
       await audit(`Emailed job to ${w.trades?.business_name || "trade"}: ${w.title}`, { property_id: w.property_id, trade_id: w.trade_id });
-      return json({ sent: true, to, from: env("MAIL_FROM") });
+      return json({ sent: true, to, from: conn.account });
     }
 
     return json({ error: "Unknown email type." }, 400);
