@@ -1,6 +1,6 @@
 // Personal links: admins make a one-time link for each person, copy it and
 // send it from their own email. The person opens it and chooses a PIN.
-import { sb, q } from './supabase.js';
+import { sb, q, callFunction, emailStatus } from './supabase.js';
 import { esc, modal, toast, showError, fmtDate, timeAgo } from './ui.js';
 import { BUSINESS_NAME, APP_NAME } from './config.js';
 
@@ -22,8 +22,30 @@ export function loginBadge(member, s) {
   return '<span class="badge muted">No link yet</span>';
 }
 
-/** Make a new personal link and show it ready to copy. reset=true wipes their old PIN. */
+/**
+ * Send someone their personal link. If hub email is connected it's emailed
+ * straight to them; otherwise (or if sending fails) show it ready to copy.
+ * reset=true wipes their old PIN.
+ */
 export async function showInviteLink(member, { reset = false } = {}) {
+  const status = await emailStatus();
+  if (status.configured) {
+    toast(`Emailing ${member.email}…`);
+    try {
+      const r = await callFunction('send-email', { type: 'invite', member_id: member.id, reset, origin: location.origin });
+      if (r.sent) {
+        const m = modal({ title: reset ? 'New PIN link emailed' : 'Personal link emailed', body: `
+          <p>✅ Sent to <b>${esc(member.email)}</b> from <b>${esc(r.from)}</b>.</p>
+          <p class="hint">${reset ? 'Their old PIN no longer works. ' : ''}The link works once and expires in 14 days. If it doesn't arrive, ask them to check junk mail, or copy the link and send it another way.</p>
+          <details class="cols"><summary>Copy the link instead</summary><input id="invUrl" readonly value="${esc(r.link)}" style="margin-top:8px"></details>
+          <div class="actions"><button class="btn primary" data-close>Done</button></div>` });
+        m.el.querySelector('#invUrl').onclick = (e) => e.target.select();
+        return;
+      }
+    } catch (e) {
+      toast(`Email didn't send (${e.message}). Here's the link to send yourself.`, 'error');
+    }
+  }
   let token;
   try { token = await q(sb.rpc('create_invite', { p_member: member.id, p_reset: reset })); }
   catch (e) { showError(e); return; }

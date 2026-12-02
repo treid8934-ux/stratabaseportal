@@ -1,4 +1,4 @@
-import { sb, q } from '../supabase.js';
+import { sb, q, emailStatus } from '../supabase.js';
 import { loginStatusMap, loginBadge, showInviteLink } from '../invites.js';
 import { startViewAs } from '../viewas.js';
 import { jobsPanel } from './workorders.js';
@@ -192,6 +192,7 @@ export async function renderTeam(el, ctx) {
           <button class="icon-btn" data-remove="${m.id}" aria-label="Remove">🗑</button></div>` : ''}
       </div>`).join('')}
     </section>
+    <section class="card" id="mailCard"><h2>Hub email</h2><p class="muted">Checking…</p></section>
     <section class="card form"><h2>Settings</h2>
       <form id="settings" class="inline-form">
         ${field('Flag key safe codes not changed in (months)', 'months', ctx.settings.code_reminder_months, { type: 'number' })}
@@ -199,6 +200,12 @@ export async function renderTeam(el, ctx) {
       </form>
     </section>`;
 
+  emailStatus().then((st) => {
+    const c = el.querySelector('#mailCard'); if (!c) return;
+    c.innerHTML = st.configured
+      ? `<h2>Hub email</h2><p>✅ Personal links and new jobs are emailed automatically from <b>${esc(st.from)}</b>. Copies are in that mailbox's Sent Items, and replies go to its inbox.</p>`
+      : `<h2>Hub email</h2><p>Not connected yet, so links and job messages are copied and sent by hand. See "Hub email" in the README to connect a Microsoft 365 address.</p>`;
+  });
   el.querySelector('#add')?.addEventListener('click', () => {
     const m = modal({ title: 'Add staff', body: `<form id="sf">
       ${field('Email', 'email', '', { type: 'email', required: true })}

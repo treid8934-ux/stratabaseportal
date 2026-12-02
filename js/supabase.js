@@ -40,3 +40,30 @@ export function removePhotos(bucket, paths) {
   if (!paths.length) return Promise.resolve();
   return q(sb.storage.from(bucket).remove(paths));
 }
+
+/** Call one of our Supabase server functions as the logged-in user. */
+export async function callFunction(name, body) {
+  const { data: { session } } = await sb.auth.getSession();
+  const { SUPABASE_URL: url, SUPABASE_ANON_KEY: key } = await import('./config.js');
+  let res;
+  try {
+    res = await fetch(`${url}/functions/v1/${name}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: key, Authorization: `Bearer ${session?.access_token || key}` },
+      body: JSON.stringify(body),
+    });
+  } catch { throw new Error('No connection. Check your signal and try again.'); }
+  let out = {};
+  try { out = await res.json(); } catch {}
+  if (!res.ok) throw new Error(out.error || `Something went wrong (${res.status}).`);
+  return out;
+}
+
+let emailStatusCache = null;
+/** { configured, from } — is hub email connected? (cached per page load) */
+export async function emailStatus() {
+  if (!emailStatusCache) {
+    emailStatusCache = callFunction('send-email', { type: 'status' }).catch(() => ({ configured: false, from: null }));
+  }
+  return emailStatusCache;
+}

@@ -1,6 +1,6 @@
 // Job requests: an admin sends a job to a trade; it stays open until the
 // trade marks it complete. (Table: work_orders.)
-import { sb, q, uploadPhoto, signedUrls } from '../supabase.js';
+import { sb, q, uploadPhoto, signedUrls, callFunction, emailStatus } from '../supabase.js';
 import {
   esc, multiline, field, toast, showError, busy, modal, confirmBox, gallery,
   fmtDate, fmtDateTime, fmtDur, timeAgo, daysUntil, jobFigures, fullAddress,
@@ -326,6 +326,7 @@ function openAddPhotos(ctx, w) {
 
 // ---------- new / edit job (admins) ----------
 export async function openNewJob(ctx, { propertyId = null, tradeId = null, edit = null } = {}) {
+  const mail = await emailStatus();
   const [props, trades] = await Promise.all([
     q(sb.from('properties').select('id,name,suburb').eq('archived', false).order('name')),
     q(sb.from('trades').select('id,business_name,trade_type').eq('active', true).order('business_name')),
@@ -342,6 +343,7 @@ export async function openNewJob(ctx, { propertyId = null, tradeId = null, edit 
         ${field('Due date (optional)', 'due_date', v.due_date || '', { type: 'date' })}
       </div>
       ${edit ? '' : '<label class="check"><input type="checkbox" name="grant" checked> Give this trade access to the property if they don\'t have it</label>'}
+      ${edit ? '' : mail.configured ? `<label class="check"><input type="checkbox" name="email" checked> Email the trade now (from ${esc(mail.from)})</label>` : ''}
       <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">${edit ? 'Save' : 'Create job'}</button></div>
     </form>` });
   m.el.querySelector('#jf').onsubmit = async (e) => {
@@ -365,14 +367,20 @@ export async function openNewJob(ctx, { propertyId = null, tradeId = null, edit 
         else if (has.expires_at && new Date(has.expires_at) < new Date()) await q(sb.from('access').update({ expires_at: null }).eq('id', has.id));
       }
       m.close(); toast('Job created — it’s in their app now');
-      showJobMessage(job);
+      if (f.email?.checked) {
+        try { const r = await callFunction('send-email', { type: 'job', work_order_id: job.id, origin: location.origin }); toast(`Emailed ${r.to.join(', ')}`); }
+        catch (err) { toast(`Job created, but the email didn't send: ${err.message}`, 'error'); showJobMessage(job); }
+      } else {
+        showJobMessage(job);
+      }
       ctx.refresh();
     } catch (err) { busy(b, false); showError(err); }
   };
 }
 
 // ---------- message to send the trade ----------
-export function showJobMessage(w) {
+export async function showJobMessage(w) {
+  const mail = await emailStatus();
   const p = w.properties || {}, t = w.trades || {};
   const url = `${location.origin}/#/w/${w.id}`;
   const first = (t.contact_name || '').split(' ')[0] || 'there';
@@ -393,13 +401,19 @@ Please mark it complete in the app when you're done.
 ${BUSINESS_NAME}`;
   const phone = (t.phone || '').replace(/[^\d+]/g, '');
   const m = modal({ title: 'Let the trade know', wide: true, body: `
-    <p class="hint">The job is already in their app. If you'd like to give them a heads-up, copy this into a text or email.</p>
+    <p class="hint">The job is already in their app. ${mail.configured ? 'Email them from the hub, or copy this into a text.' : 'If you\'d like to give them a heads-up, copy this into a text or email.'}</p>
     <label class="field"><span>Message</span><textarea id="jm" rows="12" readonly>${esc(msg)}</textarea></label>
     <div class="actions">
+      ${mail.configured ? `<button class="btn primary" id="sendJm">📧 Email it from ${esc(mail.from)}</button>` : ''}
       ${phone ? `<a class="btn ghost" href="sms:${esc(phone)}?&body=${encodeURIComponent(msg)}">Text ${esc(t.contact_name || 'them')}</a>` : ''}
       ${t.email ? `<a class="btn ghost" href="mailto:${encodeURIComponent(t.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(msg)}">Email</a>` : ''}
-      <button class="btn primary" id="copyJm">Copy message</button>
+      <button class="btn ${mail.configured ? '' : 'primary'}" id="copyJm">Copy message</button>
     </div>` });
+  m.el.querySelector('#sendJm')?.addEventListener('click', async (e) => {
+    busy(e.currentTarget, true, 'Sending…');
+    try { const r = await callFunction('send-email', { type: 'job', work_order_id: w.id, origin: location.origin }); m.close(); toast(`Emailed ${r.to.join(', ')}`); }
+    catch (err) { busy(e.currentTarget, false); showError(err); }
+  });
   m.el.querySelector('#copyJm').onclick = async () => {
     try { await navigator.clipboard.writeText(msg); toast('Message copied'); }
     catch { const ta = m.el.querySelector('#jm'); ta.focus(); ta.select(); toast('Press and hold to copy'); }

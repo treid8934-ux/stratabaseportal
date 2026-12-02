@@ -89,6 +89,19 @@ Search a property, or type another task such as "Admin", and tap **Start**. If t
 Records key safe code reveals and changes, jobs (created, edited, accepted, completed, cancelled, reopened, deleted), every step when an admin runs a trade's timer, admin edits or deletions of visit times, and View as sessions. Filter by type, trade or property. Deleting a job that has time logged asks whether to delete that time too, or keep it as visits without a job.
 - Setup: run `supabase/007_job_audit.sql`.
 
+### Hub email (Microsoft 365)
+When connected, the hub emails personal PIN links and new jobs automatically from one Stratabase address via Microsoft Graph. Copies go in that mailbox's Sent Items, and replies land in its inbox. Until it's connected, everything falls back to copy-and-paste messages.
+
+**One-time setup, done by a Microsoft 365 admin:**
+1. Sign in at **entra.microsoft.com** → **Applications → App registrations → New registration**. Name it `Stratabase Trades Hub email`, choose "Accounts in this organizational directory only", leave Redirect URI blank, then click **Register**.
+2. From the Overview page, copy the **Application (client) ID** and **Directory (tenant) ID**.
+3. **API permissions → Add a permission → Microsoft Graph → Application permissions → Mail.Send → Add**, then click **Grant admin consent**.
+4. **Certificates & secrets → New client secret** (24 months). Copy the **Value** straight away, because it's only shown once.
+5. In Supabase → Edge Functions → Secrets, add `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET` and `MAIL_FROM` (the sending address).
+6. Set a reminder to make a new client secret before it expires.
+
+The server function is `supabase/functions/send-email` (Verify JWT **on**). Only staff can trigger it, recipients always come from the hub's own records, and every email sent is recorded in the audit log.
+
 ### 5. Put the code on GitHub
 1. On **github.com**, click **New repository**. Name it `stratabaseportal` and set it to **Private**.
 2. Click **uploading an existing file**, drag in everything inside this folder (keep the folders), then click **Commit changes**.
