@@ -312,3 +312,5 @@ tfoot th.num { text-align: right; }
 .toolbar-inline { display: contents; }
 .toolbar-inline[hidden] { display: none; }
 .nowrap { white-space: nowrap; }
+.brief-preview:empty { display: none; }
+.brief-preview { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); margin-top: 4px; }

@@ -1,6 +1,6 @@
 // Job requests: an admin sends a job to a trade; it stays open until the
 // trade marks it complete. (Table: work_orders.)
-import { sb, q, uploadPhoto, signedUrls, callFunction, emailStatus } from '../supabase.js';
+import { sb, q, uploadPhoto, signedUrls, removePhotos, callFunction, emailStatus } from '../supabase.js';
 import {
   esc, multiline, field, toast, showError, busy, modal, confirmBox, gallery,
   fmtDate, fmtDateTime, fmtDur, timeAgo, daysUntil, jobFigures, fullAddress,
@@ -126,6 +126,12 @@ export async function renderWorkOrder(el, ctx, { id }) {
       urls = await signedUrls('job-photos', photos.map((p) => p.path));
     } catch {}
   }
+  // Photos attached when the job was created (or added later by the office).
+  let briefPhotos = [], briefUrls = {};
+  try {
+    briefPhotos = await q(sb.from('work_order_photos').select('*').eq('work_order_id', w.id).order('created_at'));
+    briefUrls = await signedUrls('job-photos', briefPhotos.map((x) => x.path));
+  } catch {}
   // Time logged against this job (each visit: travel + on site).
   let timeHtml = '<p class="muted">No time logged against this job yet.</p>';
   let visits = [];
@@ -154,6 +160,9 @@ export async function renderWorkOrder(el, ctx, { id }) {
         <section class="card">
           <h2>Details</h2>
           ${w.description ? `<p>${multiline(w.description)}</p>` : '<p class="muted">No extra details.</p>'}
+          ${briefPhotos.length ? `<div class="ph-label">📷 Photos from the office</div>
+            ${gallery(briefPhotos, briefUrls, { deletable: ctx.isAdmin, label: () => '' })}` : ''}
+          ${ctx.isAdmin && w.status !== 'cancelled' ? `<button class="btn small" id="addBrief">📷 ${briefPhotos.length ? 'Add more photos' : 'Add photos for the trade'}</button>` : ''}
           <dl class="dl">
             <dt>Property</dt><dd><a href="#/p/${p.id}">${esc(p.name || '')}</a><div class="muted">${esc(fullAddress(p))}</div></dd>
             ${ctx.isAdmin ? `<dt>Trade</dt><dd><a href="#/t/${w.trades?.id}">${esc(w.trades?.business_name || '')}</a></dd>` : ''}
@@ -214,6 +223,17 @@ export async function renderWorkOrder(el, ctx, { id }) {
     btn('Delete', 'danger ghost', () => deleteJob(ctx, w, visits));
   }
   el.querySelector('#addPhotos')?.addEventListener('click', () => openAddPhotos(ctx, w));
+  el.querySelector('#addBrief')?.addEventListener('click', () => openAddBriefPhotos(ctx, w));
+  el.querySelectorAll('[data-del-photo]').forEach((b) => b.onclick = async (e) => {
+    e.preventDefault();
+    const ph = briefPhotos.find((x) => x.id === b.dataset.delPhoto);
+    if (!ph || !(await confirmBox('Delete this photo? The trade will no longer see it.', { yes: 'Delete photo', danger: true }))) return;
+    try {
+      await q(sb.from('work_order_photos').delete().eq('id', ph.id));
+      removePhotos('job-photos', [ph.path]).catch(() => {});
+      toast('Photo deleted'); ctx.refresh();
+    } catch (err) { showError(err); }
+  });
   el.querySelectorAll('[data-visit]').forEach((b) => b.onclick = () => openVisitEdit(visits.find((v) => v.id === b.dataset.visit), () => ctx.refresh()));
 
   // Log travel / on-site time against this job. Admins can run it for the trade.
@@ -238,7 +258,10 @@ export async function renderWorkOrder(el, ctx, { id }) {
 async function deleteJob(ctx, w, visits) {
   const run = async (withTime) => {
     try {
+      let paths = [];
+      try { paths = (await q(sb.from('work_order_photos').select('path').eq('work_order_id', w.id))).map((x) => x.path); } catch {}
       const n = await q(sb.rpc('delete_work_order', { p_id: w.id, p_delete_time: withTime }));
+      removePhotos('job-photos', paths).catch(() => {});
       toast(withTime && n ? `Job and ${n} visit${n === 1 ? '' : 's'} deleted` : 'Job deleted');
       ctx.go('jobs');
     } catch (e) { showError(e); }
@@ -324,6 +347,49 @@ function openAddPhotos(ctx, w) {
   };
 }
 
+// ---------- photos the office attaches to a job (for the trade to see first) ----------
+function briefPicker(label = '📷 Photos for the trade (optional)') {
+  return `<div class="brief-pick"><label class="field"><span>${label}</span>
+    <input type="file" name="brief" accept="image/*" multiple>
+    <small data-brief-count>e.g. the damage, the leak, where the meter or shut-off is</small></label>
+    <div class="gallery brief-preview" data-brief-preview></div></div>`;
+}
+document.addEventListener('change', (e) => {
+  const inp = e.target;
+  if (!inp.closest?.('.brief-pick') || inp.type !== 'file') return;
+  const wrap = inp.closest('.brief-pick');
+  const n = inp.files.length;
+  wrap.querySelector('[data-brief-count]').textContent = n ? `${n} photo${n === 1 ? '' : 's'} chosen` : 'e.g. the damage, the leak, where the meter or shut-off is';
+  const prev = wrap.querySelector('[data-brief-preview]');
+  prev.querySelectorAll('img').forEach((i) => URL.revokeObjectURL(i.src));
+  prev.innerHTML = [...inp.files].slice(0, 12).map((f) => `<figure class="thumb"><img src="${URL.createObjectURL(f)}" alt=""></figure>`).join('');
+});
+
+async function uploadBriefPhotos(w, files, btn) {
+  let i = 0;
+  for (const file of files) {
+    i++; if (btn) btn.textContent = `Uploading photo ${i} of ${files.length}…`;
+    const path = await uploadPhoto('job-photos', `${w.property_id}/job-${w.id}`, file);
+    await q(sb.from('work_order_photos').insert({ work_order_id: w.id, property_id: w.property_id, path }));
+  }
+  return files.length;
+}
+
+function openAddBriefPhotos(ctx, w) {
+  const m = modal({ title: `Photos for: ${w.title}`, body: `<form id="bf">
+    ${briefPicker('📷 Photos for the trade')}
+    <p class="hint">The trade sees these on the job before they head out.</p>
+    <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Upload</button></div></form>` });
+  m.el.querySelector('#bf').onsubmit = async (e) => {
+    e.preventDefault(); const f = e.target; const b = f.querySelector('.primary');
+    const files = [...f.brief.files];
+    if (!files.length) { toast('Choose at least one photo.', 'error'); return; }
+    busy(b, true);
+    try { const n = await uploadBriefPhotos(w, files, b); m.close(); toast(`${n} photo${n === 1 ? '' : 's'} added`); ctx.refresh(); }
+    catch (err) { busy(b, false); showError(err); }
+  };
+}
+
 // ---------- new / edit job (admins) ----------
 export async function openNewJob(ctx, { propertyId = null, tradeId = null, edit = null } = {}) {
   const mail = await emailStatus();
@@ -342,6 +408,7 @@ export async function openNewJob(ctx, { propertyId = null, tradeId = null, edit 
         ${field('Priority', 'priority', v.priority, { options: [['normal', 'Normal'], ['urgent', 'Urgent']] })}
         ${field('Due date (optional)', 'due_date', v.due_date || '', { type: 'date' })}
       </div>
+      ${edit ? '' : briefPicker()}
       ${edit ? '' : '<label class="check"><input type="checkbox" name="grant" checked> Give this trade access to the property if they don\'t have it</label>'}
       ${edit ? '' : mail.configured ? `<label class="check"><input type="checkbox" name="email" checked> Email the trade now (from ${esc(mail.from)})</label>` : ''}
       <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">${edit ? 'Save' : 'Create job'}</button></div>
@@ -366,7 +433,13 @@ export async function openNewJob(ctx, { propertyId = null, tradeId = null, edit 
         if (!has) await q(sb.from('access').insert({ trade_id: row.trade_id, property_id: row.property_id, granted_by: ctx.me.email }));
         else if (has.expires_at && new Date(has.expires_at) < new Date()) await q(sb.from('access').update({ expires_at: null }).eq('id', has.id));
       }
-      m.close(); toast('Job created — it’s in their app now');
+      // Photos go up before the email, so the trade sees them when they open the job.
+      const files = [...(f.brief?.files || [])];
+      if (files.length) {
+        try { await uploadBriefPhotos(job, files, b); }
+        catch (err) { toast(`Job created, but a photo didn't upload: ${err.message}. Add it from the job page.`, 'error'); }
+      }
+      m.close(); toast(`Job created${files.length ? ` with ${files.length} photo${files.length === 1 ? '' : 's'}` : ''} — it’s in their app now`);
       if (f.email?.checked) {
         try { const r = await callFunction('send-email', { type: 'job', work_order_id: job.id, origin: location.origin }); toast(`Emailed ${r.to.join(', ')}`); }
         catch (err) { toast(`Job created, but the email didn't send: ${err.message}`, 'error'); showJobMessage(job); }

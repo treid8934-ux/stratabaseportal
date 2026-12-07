@@ -195,12 +195,15 @@ Deno.serve(async (req: Request) => {
       const due = w.due_date ? new Date(`${w.due_date}T00:00:00`).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" }) : "";
       const first = (w.trades?.contact_name || "").split(" ")[0] || "there";
       const link = `${site}/#/w/${w.id}`;
+      const { count: photoCount } = await service.from("work_order_photos")
+        .select("id", { count: "exact", head: true }).eq("work_order_id", w.id);
       const subject = `${w.priority === "urgent" ? "URGENT: " : ""}New job — ${w.title} (${p.name || ""})`;
       const html = layout(`${w.priority === "urgent" ? "Urgent job: " : "New job: "}${w.title}`, [
         `Hi ${esc(first)},`,
         `${BUSINESS} has a new job for you.`,
         `<b>${esc(w.title)}</b><br>${esc(p.name || "")}<br>${esc(addr)}${due ? `<br>Due: ${esc(due)}` : ""}`,
         ...(w.description ? [esc(w.description).replace(/\n/g, "<br>")] : []),
+        ...(photoCount ? [`📷 The office has attached ${photoCount} photo${photoCount === 1 ? "" : "s"} — have a look in the hub before you head out.`] : []),
         `Key safe details, directions and the job timer are in the hub. Please mark the job complete there when you're done.`,
       ], { label: "Open the job", url: link }, `Sent by ${esc(me.full_name || BUSINESS)} via the ${BUSINESS} ${APP}.`);
       await sendMail(service, to, subject, html);
