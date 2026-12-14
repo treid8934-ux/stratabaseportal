@@ -314,3 +314,15 @@ tfoot th.num { text-align: right; }
 .nowrap { white-space: nowrap; }
 .brief-preview:empty { display: none; }
 .brief-preview { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); margin-top: 4px; }
+
+/* timesheet: day/week switch, jump to date, week list */
+.ts-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.ts-jump { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ts-jump input[type=date] { width: auto; min-height: 38px; padding: 6px 8px; }
+.week-days { display: grid; margin-bottom: 16px; }
+.week-day { display: grid; grid-template-columns: 1fr auto auto 16px; gap: 10px; align-items: center; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); padding: 12px 2px; font: inherit; color: var(--ink); cursor: pointer; min-height: 48px; }
+.week-day:first-child { border-top: 0; }
+.week-day:hover:not(:disabled) { background: var(--bg); }
+.week-day b { font-variant-numeric: tabular-nums; }
+.week-day .go { color: var(--brand-2); }
+.week-day.future { opacity: .4; cursor: default; }
