@@ -73,17 +73,18 @@ export async function renderTradeProfile(el, ctx, { id }) {
             <dt>Status</dt><dd>${t.active ? 'Active' : '<span class="badge muted">Inactive — no access to any property</span>'}</dd>
           </dl>
         </section>
-        <section class="card"><div class="card-head"><h2>Logins</h2><button class="btn small" id="addLogin">+ Add login</button></div>
-          <p class="hint">People at this business who can log in. Send each one their personal link; they choose a PIN and log in with email + PIN. They only see properties ticked below.</p>
-          ${logins.length ? logins.map((m) => `<div class="login-row">
-            <div><b>${esc(m.full_name || m.email)}</b><div class="muted">${esc(m.email)}</div>${loginBadge(m, status[m.id])}</div>
+        <section class="card"><div class="card-head"><h2>People & logins</h2><button class="btn small" id="addLogin">+ Add person</button></div>
+          <p class="hint">Everyone at this business. When you send a job you can choose who gets it. Send each person their personal link; they choose a PIN and log in with email + PIN. They only see properties ticked below.</p>
+          ${logins.length ? logins.map((m) => ({ ...m, phone: m.phone || (m.email === (t.email || '').toLowerCase() ? t.phone : '') })).map((m) => `<div class="login-row">
+            <div><b>${esc(m.full_name || m.email)}</b><div class="muted">${m.phone ? `<a href="tel:${esc(m.phone.replace(/\s/g, ''))}">${esc(m.phone)}</a>` : 'No mobile yet'}</div><div class="muted"><a href="mailto:${esc(m.email)}">${esc(m.email)}</a></div>${loginBadge(m, status[m.id])}</div>
             <div class="login-acts">
+              <button class="btn small" data-editperson="${m.id}">Edit</button>
               ${ctx.isOwner && m.active ? `<button class="btn small" data-viewas="${m.id}">👁 View as</button>` : ''}
               <button class="btn small" data-link="${m.id}" ${m.active ? '' : 'disabled'}>${status[m.id]?.pin_set ? 'New link' : 'Personal link'}</button>
               ${status[m.id]?.pin_set ? `<button class="btn small ghost" data-reset="${m.id}" ${m.active ? '' : 'disabled'}>Reset PIN</button>` : ''}
               <button class="btn small ghost" data-toggle="${m.id}" data-on="${m.active}">${m.active ? 'Switch off' : 'Switch on'}</button>
               <button class="icon-btn" data-remove="${m.id}" aria-label="Remove login">🗑</button></div></div>`).join('')
-            : '<p class="muted">No logins yet — add one so they can see their properties.</p>'}
+            : '<p class="muted">No one yet — add a person so they can see their properties.</p>'}
         </section>
         <section class="card private"><h2>Private admin notes</h2><p class="hint">Only staff see this.</p>
           <p>${t.admin_notes ? multiline(t.admin_notes) : '<span class="muted">Nothing yet.</span>'}</p></section>
@@ -104,10 +105,11 @@ export async function renderTradeProfile(el, ctx, { id }) {
       </div>
     </div>`;
 
-  el.querySelector('#addLogin').onclick = () => addLogin(ctx, t);
+  el.querySelector('#addLogin').onclick = () => openPerson(ctx, t);
   drawTradeAccess(el.querySelector('#accessCard'), ctx, t);
   jobsPanel(el.querySelector('#woCard'), ctx, { tradeId: id, title: 'Jobs', emptyText: 'No jobs sent to this trade yet.' });
   const byId = Object.fromEntries(logins.map((m) => [m.id, m]));
+  el.querySelectorAll('[data-editperson]').forEach((b) => b.onclick = () => openPerson(ctx, t, byId[b.dataset.editperson]));
   el.querySelectorAll('[data-link]').forEach((b) => b.onclick = async () => { await showInviteLink(byId[b.dataset.link]); ctx.refresh(); });
   el.querySelectorAll('[data-viewas]').forEach((b) => b.onclick = async () => {
     busy(b, true, 'Switching…');
@@ -129,21 +131,28 @@ export async function renderTradeProfile(el, ctx, { id }) {
   });
 }
 
-function addLogin(ctx, trade) {
-  const m = modal({ title: `Add a login for ${trade.business_name}`, body: `
+// Add someone to a trade, or change their name, mobile or email.
+function openPerson(ctx, trade, person = null) {
+  const m = modal({ title: person ? `Edit ${person.full_name || person.email}` : `Add a person to ${trade.business_name}`, body: `
     <form id="lf">
-      ${field('Email', 'email', '', { type: 'email', required: true })}
-      ${field('Name', 'full_name', '', { placeholder: 'e.g. Pete' })}
-      <p class="hint">Next you'll get their personal link to send them.</p>
-      <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Add login</button></div>
+      ${field('Name', 'full_name', person?.full_name, { required: true, placeholder: 'e.g. Pete' })}
+      ${field('Mobile', 'phone', person?.phone, { type: 'tel', placeholder: 'e.g. 0400 000 000' })}
+      ${field('Email', 'email', person?.email, { type: 'email', required: true, hint: person ? 'They log in with this email. If you change it, they log in with the new one and the same PIN.' : 'They also log in with this email.' })}
+      ${person ? '' : '<p class="hint">Next you\'ll get their personal link to send them.</p>'}
+      <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">${person ? 'Save' : 'Add person'}</button></div>
     </form>` });
   m.el.querySelector('#lf').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target; const btn = f.querySelector('.primary'); busy(btn, true);
-    const email = f.email.value.trim().toLowerCase();
+    const v = formValues(f);
+    v.email = v.email.toLowerCase();
     try {
-      const member = await q(sb.from('members').insert({ email, full_name: f.full_name.value.trim() || null, role: 'trade', trade_id: trade.id }).select('*').single());
-      m.close(); toast(`Added ${email}`);
+      if (person) {
+        await q(sb.from('members').update(v).eq('id', person.id).select('id').single());
+        m.close(); toast('Saved'); ctx.refresh(); return;
+      }
+      const member = await q(sb.from('members').insert({ ...v, role: 'trade', trade_id: trade.id }).select('*').single());
+      m.close(); toast(`Added ${v.full_name || v.email}`);
       await showInviteLink(member); ctx.refresh();
     } catch (err) {
       busy(btn, false);

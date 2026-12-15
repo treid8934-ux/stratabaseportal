@@ -77,6 +77,7 @@ How it works:
 - Jobs stay open until completed. Overdue jobs are flagged. Admins can edit, cancel, reopen or delete them.
 - The job page shows any time the trade logged at that property while the job was open.
 - The old en route / on site / finished tracking is now called **Time log**.
+- **Who gets it:** each person on a trade's page (**People & logins**) has a name, mobile and email. When you create a job, or tap **Message trade**, tick one person or everyone. Everyone at that trade still sees the job in their app. Setup: run `supabase/011_people_mobiles.sql`, then redeploy `supabase/functions/send-email` (Verify JWT **on**).
 - Setup: run `supabase/004_job_requests.sql`.
 
 ### Time on jobs (trades)

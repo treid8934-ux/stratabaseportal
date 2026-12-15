@@ -6,7 +6,8 @@
 //   { type: "connect_url" }   (main admin)      → Microsoft sign-in link to connect trades@
 //   { type: "disconnect" }    (main admin)      → forget the connection
 //   { type: "invite", member_id, reset?, origin } → email someone their personal PIN link
-//   { type: "job", work_order_id, origin }       → email a trade about a job
+//   { type: "job", work_order_id, recipients?, origin } → email a trade about a job
+//       recipients: "main" (the trade's main contact) and/or member ids. Left out = everyone.
 //
 // Only staff / main admins can call it; recipients always come from the database.
 //
@@ -186,14 +187,21 @@ Deno.serve(async (req: Request) => {
         .select("*, properties(id,name,address,suburb,postcode), trades(id,business_name,contact_name,email)")
         .eq("id", body.work_order_id).maybeSingle();
       if (!w) return json({ error: "Job not found." }, 404);
-      const { data: logins } = await service.from("members").select("email").eq("trade_id", w.trade_id).eq("active", true);
-      const to = [...new Set([...(logins ?? []).map((m: { email: string }) => m.email), ...(w.trades?.email ? [w.trades.email.toLowerCase()] : [])])];
-      if (!to.length) return json({ error: `${w.trades?.business_name || "This trade"} has no email address or login yet.` }, 400);
+      const { data: logins } = await service.from("members").select("id, email, full_name").eq("trade_id", w.trade_id).eq("active", true);
+      const everyone = [
+        ...(w.trades?.email ? [{ key: "main", email: w.trades.email.toLowerCase(), name: w.trades.contact_name || "" }] : []),
+        ...(logins ?? []).map((m: { id: string; email: string; full_name: string | null }) => ({ key: m.id, email: m.email, name: m.full_name || "" })),
+      ];
+      const chosen = (Array.isArray(body.recipients) ? everyone.filter((c) => body.recipients.includes(c.key)) : everyone)
+        .filter((c, i, all) => all.findIndex((x) => x.email === c.email) === i);
+      const to = chosen.map((c) => c.email);
+      if (!to.length) return json({ error: `No email address for the people you chose at ${w.trades?.business_name || "this trade"}.` }, 400);
 
       const p = w.properties ?? {};
       const addr = [p.address, p.suburb, p.postcode].filter(Boolean).join(", ");
       const due = w.due_date ? new Date(`${w.due_date}T00:00:00`).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" }) : "";
-      const first = (w.trades?.contact_name || "").split(" ")[0] || "there";
+      const names = chosen.map((c) => c.name.split(" ")[0]).filter(Boolean);
+      const first = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0] || "there";
       const link = `${site}/#/w/${w.id}`;
       const { count: photoCount } = await service.from("work_order_photos")
         .select("id", { count: "exact", head: true }).eq("work_order_id", w.id);
@@ -207,7 +215,7 @@ Deno.serve(async (req: Request) => {
         `Key safe details, directions and the job timer are in the hub. Please mark the job complete there when you're done.`,
       ], { label: "Open the job", url: link }, `Sent by ${esc(me.full_name || BUSINESS)} via the ${BUSINESS} ${APP}.`);
       await sendMail(service, to, subject, html);
-      await audit(`Emailed job to ${w.trades?.business_name || "trade"}: ${w.title}`, { property_id: w.property_id, trade_id: w.trade_id });
+      await audit(`Emailed job to ${w.trades?.business_name || "trade"} (${chosen.map((c) => c.name || c.email).join(", ")}): ${w.title}`, { property_id: w.property_id, trade_id: w.trade_id });
       return json({ sent: true, to, from: conn.account });
     }
 
