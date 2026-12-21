@@ -80,6 +80,11 @@ How it works:
 - **Who gets it:** each person on a trade's page (**People & logins**) has a name, mobile and email. When you create a job, or tap **Message trade**, tick one person or everyone. Everyone at that trade still sees the job in their app. Setup: run `supabase/011_people_mobiles.sql`, then redeploy `supabase/functions/send-email` (Verify JWT **on**).
 - Setup: run `supabase/004_job_requests.sql`.
 
+### Notifications (optional, per device)
+Tap the **bell** in the top bar to turn notifications on or off for the device you're using. Trades get one when the office sends them a new job (only the people ticked under **Send to**). Main admins and staff get one when a trade accepts or completes a job. Signing out turns them off on that device.
+- **iPhone:** the hub has to be on the Home Screen first (Safari → Share → **Add to Home Screen**), then opened from there.
+- Setup: run `supabase/012_notifications.sql`, then deploy `supabase/functions/push` (Verify JWT **on**). The function makes its own keys the first time it's used.
+
 ### Time on jobs (trades)
 Each open job has its own **Heading there → I'm on site → Finished** buttons, so travel and on-site time are logged against that job. After **Finished** the trade picks **Job complete** or **Coming back later**. A job with several visits adds them all up under **Time on this job**. Property pages still have the buttons for visits that aren't linked to a job. Admins see every visit under **Jobs → Time log**, where each visit shows its job and has an **Edit** button to fix or delete its times. On a job, admins can also run the timer for the trade if the trade forgets; those visits are marked "by [admin]". The **Status ▾** menu on a job sets it to New, Accepted, Completed or Cancelled.
 
