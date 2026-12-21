@@ -10,6 +10,7 @@ import { renderDashboard, renderJobs, renderAudit, renderTeam, renderAccounts } 
 import { viewingAs, backToMyAccount } from './viewas.js';
 import { renderWorkOrders, renderWorkOrder } from './views/workorders.js';
 import { renderTimesheet } from './views/timesheet.js';
+import { initNotifications, mountBell, mountPrompt, stopOnSignOut } from './notifications.js';
 
 const app = document.getElementById('app');
 let ctx = null;          // { user, me, isAdmin, isOwner, settings }
@@ -104,16 +105,19 @@ function renderShell() {
     <header class="topbar">
       <a class="brand" href="#/"><img src="/icons/favicon.svg" alt=""><span><b>${esc(BUSINESS_NAME)}</b> ${esc(APP_NAME)}</span></a>
       <div class="who"><span class="who-name">${esc(ctx.me.full_name || ctx.me.email)}</span><span class="badge muted">${roleLabel}</span>
-        ${va ? '' : '<button class="btn ghost small" id="signOut">Sign out</button>'}</div>
+        ${va ? '' : '<button class="btn ghost small bell" id="bell"></button><button class="btn ghost small" id="signOut">Sign out</button>'}</div>
     </header>
     <div class="layout ${ctx.isAdmin ? 'admin' : 'trade'}">
       <nav class="nav">${nav.map(([key, path, label]) => `<a href="#/${path}" data-nav="${key}">${esc(label)}</a>`).join('')}</nav>
-      <main id="main"></main>
+      <div class="main-col"><main id="main"></main></div>
     </div>`;
-  document.getElementById('signOut')?.addEventListener('click', async () => {
+  document.getElementById('signOut')?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    await stopOnSignOut();
     // "local" = only this device; their other devices stay logged in.
     await sb.auth.signOut({ scope: 'local' }); location.hash = ''; location.reload();
   });
+  if (!va) { mountBell(document.getElementById('bell'), ctx); mountPrompt(document.getElementById('main'), ctx); }
   document.getElementById('backToMe')?.addEventListener('click', (e) => { e.target.disabled = true; e.target.textContent = 'Switching…'; backToMyAccount(); });
 }
 
@@ -170,6 +174,7 @@ async function start(session) {
     if (/access_token/.test(location.hash)) history.replaceState(null, '', location.pathname + '#/');
     renderShell();
     startRealtime();
+    initNotifications();
     window.addEventListener('hashchange', route);
     route();
   } catch (e) {

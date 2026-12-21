@@ -221,7 +221,7 @@ function openNoteForm(ctx, propertyId) {
  * (general visits) and on each job (visits logged against that job).
  * onFinished(visit) runs after "Finished".
  */
-export async function visitCard(card, ctx, { propertyId = null, workOrderId = null, intro = '', onFinished = null }) {
+export async function visitCard(card, ctx, { propertyId = null, workOrderId = null, intro = '', onStarted = null, onFinished = null }) {
   if (!card) return;
   let query = sb.from('jobs').select('*').is('done_at', null).order('created_at', { ascending: false }).limit(1);
   if (!ctx.isAdmin) query = query.eq('trade_id', ctx.me.trade_id);
@@ -260,6 +260,7 @@ export async function visitCard(card, ctx, { propertyId = null, workOrderId = nu
         : await q(sb.rpc('job_step', { p_property: propertyId, p_step: s, p_work_order: workOrderId }));
       visit = s === 'done' || s === 'cancel' ? null : v;
       draw();
+      if ((s === 'en_route' || s === 'on_site') && onStarted) onStarted();
       if (s === 'done' && onFinished) onFinished(v);
     } catch (err) { busy(btn, false); showError(err); }
   };
@@ -322,5 +323,5 @@ async function drawPropertyJobs(card, propertyId) {
       <td>${esc(j.trades?.business_name || '—')}</td><td>${fmtDate(j.en_route_at || j.on_site_at || j.created_at)}</td>
       <td><span class="badge ${f.status === 'Done' ? 'muted' : 'ok'}">${f.status}</span></td>
       <td class="num">${fmtDur(f.travel)}</td><td class="num">${fmtDur(f.site)}</td><td class="num">${money(f.cost)}</td></tr>`; }).join('')}</tbody></table></div>`
-    : '<p class="muted">No jobs logged yet.</p>'}`;
+    : '<p class="muted">No jobs completed yet.</p>'}`;
 }

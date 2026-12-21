@@ -10,6 +10,7 @@ import { contactsFor, recipientPicker, pickedKeys, firstNames, smsLink } from '.
 import { visitCard } from './property.js';
 import { openVisitEdit } from '../visits.js';
 import { renderJobs } from './admin.js';
+import { notifyJob } from '../notifications.js';
 
 const STATUS = { open: ['New', 'warn'], accepted: ['Accepted', 'ok'], completed: ['Completed', 'muted'], cancelled: ['Cancelled', 'muted'] };
 const isOpen = (w) => w.status === 'open' || w.status === 'accepted';
@@ -191,7 +192,7 @@ export async function renderWorkOrder(el, ctx, { id }) {
   const acts = el.querySelector('#acts');
   const btn = (label, cls, fn) => { const b = document.createElement('button'); b.className = `btn ${cls}`; b.textContent = label; b.onclick = fn; acts.appendChild(b); };
   const act = async (action, msg) => {
-    try { await q(sb.rpc('work_order_action', { p_id: id, p_action: action })); toast(msg); ctx.refresh(); } catch (e) { showError(e); }
+    try { await q(sb.rpc('work_order_action', { p_id: id, p_action: action })); if (action === 'accept' && !ctx.isAdmin) notifyJob({ type: 'job_update', work_order_id: id, event: 'accepted' }); toast(msg); ctx.refresh(); } catch (e) { showError(e); }
   };
   if (isOpen(w)) {
     if (w.status === 'open' && !ctx.isAdmin) btn('Accept job', '', () => act('accept', 'Accepted — the office can see you’re on it'));
@@ -239,9 +240,16 @@ export async function renderWorkOrder(el, ctx, { id }) {
 
   // Log travel / on-site time against this job. Admins can run it for the trade.
   if (isOpen(w)) {
+    let startedTold = false;
     visitCard(el.querySelector('#visitCard'), ctx, {
       workOrderId: w.id,
       intro: ctx.isAdmin ? `Log time for ${esc(w.trades?.business_name || 'the trade')}?` : 'Working on this job?',
+      onStarted: () => {
+        // Starting the timer accepts a new job, so the office hears about it (once).
+        if (ctx.isAdmin || w.status !== 'open' || startedTold) return;
+        startedTold = true;
+        notifyJob({ type: 'job_update', work_order_id: w.id, event: 'accepted' });
+      },
       onFinished: () => {
         const m = modal({ title: 'Visit finished', body: `<p>Is <b>${esc(w.title)}</b> all done, or do you need to come back?</p>
           <div class="actions"><button class="btn" data-back>Coming back later</button><button class="btn primary" data-done>✅ Job complete</button></div>` });
@@ -302,6 +310,7 @@ function openComplete(ctx, w) {
     e.preventDefault(); const f = e.target; const b = f.querySelector('.primary'); busy(b, true);
     try {
       const noteId = await q(sb.rpc('work_order_action', { p_id: w.id, p_action: 'complete', p_note: f.note.value }));
+      if (!ctx.isAdmin) notifyJob({ type: 'job_update', work_order_id: w.id, event: 'completed' });
       await uploadJobPhotos(w, noteId, f, b);
       m.close(); toast('Job complete — thanks!'); ctx.refresh();
     } catch (err) { busy(b, false); showError(err); }
@@ -450,6 +459,7 @@ export async function openNewJob(ctx, { propertyId = null, tradeId = null, edit 
         try { await uploadBriefPhotos(job, files, b); }
         catch (err) { toast(`Job created, but a photo didn't upload: ${err.message}. Add it from the job page.`, 'error'); }
       }
+      notifyJob({ type: 'new_job', work_order_id: job.id, recipients: contacts().length ? sendTo : undefined });
       m.close(); toast(`Job created${files.length ? ` with ${files.length} photo${files.length === 1 ? '' : 's'}` : ''} — it’s in their app now`);
       if (f.email?.checked) {
         try { const r = await callFunction('send-email', { type: 'job', work_order_id: job.id, recipients: sendTo, origin: location.origin }); toast(`Emailed ${r.to.join(', ')}`); if (noEmail.length) showJobMessage(job, noEmail.map((c) => c.key)); }
